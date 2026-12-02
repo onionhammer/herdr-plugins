@@ -10,7 +10,7 @@ Name groups of spaces, such as Personal, Work 1 and Work 2, and show one group a
   - When the pills don't fit, they scroll sideways, and the shown one scrolls into view.
   - **The + button** on the right is 24 × 24 with a 6 px radius: a 13 px plus in `dim`, `hover` behind it on hover, tooltip "New group". Until there's a group it reads "+ New group".
 - **Attention dots.** A 6 px dot after a pill's name, in `blocked` or `done`, when an agent in one of that group's spaces is blocked or finished unseen. Blocked wins. "All" speaks for spaces in no group. The shown pill never has one, because its list is in view. Working gets no dot, the same as Herdr's own spaces list.
-- **The spaces list** shows only the shown group's spaces, in Herdr's order, with worktrees under their repo. It's otherwise Herdr's own list.
+- **The spaces list** shows only the shown group's spaces, in Herdr's order, with worktrees under their repo. After each name is its terminal's id, such as "wivuu-tabard t12", in 11.5 px `dim` text. It's the shown tab's first terminal, without the `machine/` prefix, because the machine's header already names it. It's otherwise Herdr's own list.
   - An empty group says "No spaces in Work 1 yet." in 12 px `dim`, followed by two rows: "+ New space" and "Choose spaces…".
   - With other machines, their headers stay. A machine with none of the group's spaces shows its usual "New space there".
 - **The agents list** shows only agents in the shown group's spaces, in its usual priority or grouped view. When none are there, it says "No agents in Work 1."
@@ -95,6 +95,24 @@ Name groups of spaces, such as Personal, Work 1 and Work 2, and show one group a
   ```
 
   Put `...none` before the rows in both of `grouped()`'s returns: `[...none, ...rows.map(draw)]` and `[...none, ...machineNames.flatMap(…)]`. `none(t, group)` draws the "No spaces in … yet." text and two link rows, 28 px, 12 px `dim` text with a 12 px icon, `hover` on hover. "New space" runs `space.new`. "Choose spaces…" runs `space-groups.edit`, which reaches the bar's `nextCommand()`.
+
+  For the terminal ids, add this above `rowHeight`:
+
+  ```js
+  // The terminal a space's row names: the shown tab's first. Its machine's header
+  // names the machine, so the `machine/` in front is left out.
+  function terminalId(s, ps) {
+    const tab = s.tabs?.find((c) => c.active) ?? s.tabs?.[0];
+    const address = ps.find((p) => p.terminal && p.tab === tab?.id)?.terminal;
+    return address ? address.split("/").pop() : null;
+  }
+  ```
+
+  In `ordered()`, add `term: terminalId(w, ps)` to each item of `list`. In `row()`, take `term` too, and draw it right after the name:
+
+  ```js
+  .when(Boolean(term), el => el.child(div().flex_none().ml(-3).text_size(11.5).text_color(t.dim).child(term)))
+  ```
 - **`mods/space-groups-agents/`**: Herdr's `agents` list, cloned the same way (from agents 0.1.15). The clone's sort popup opens `space-groups-agents` (`mod.clone` rewrites that). Added to it:
   - The same `shownGroup()`.
   - Right after `this.track(list, now);` in `render`:
@@ -132,7 +150,8 @@ Name groups of spaces, such as Personal, Work 1 and Work 2, and show one group a
 ## Done when
 
 - `herdr-app check` passes for `mods/space-groups`, `mods/space-groups-spaces` and `mods/space-groups-agents`. `herdr-app status` shows no errors.
-- With the layout changes and no groups yet, the sidebar looks as before, plus a strip with an "All" pill and "+ New group".
+- With the layout changes and no groups yet, the sidebar looks as before, plus a strip with an "All" pill and "+ New group", and a terminal id after each space's name.
+- Each id in the spaces list is one `herdr-app ls` lists for that space's shown tab.
 - + → "Work", ticking two spaces, then Create:
   - The strip reads "All · Work" with Work shown.
   - The spaces list shows just those two, the agents list just their agents, and the shown space is one of them.

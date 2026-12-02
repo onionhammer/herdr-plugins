@@ -5,6 +5,7 @@
 //
 // Herdr's `spaces` list, plus space groups (the space-groups mod): while a
 // group is shown, only its spaces are listed. See shownGroup() and none().
+// And each space's terminal id (t12) after its name. See terminalId().
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -35,6 +36,13 @@ function shownGroup() {
 function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+}
+// The terminal a space's row names: the shown tab's first. Its machine's header
+// names the machine, so the `machine/` in front is left out.
+function terminalId(s, ps) {
+  const tab = s.tabs?.find((c) => c.active) ?? s.tabs?.[0];
+  const address = ps.find((p) => p.terminal && p.tab === tab?.id)?.terminal;
+  return address ? address.split("/").pop() : null;
 }
 const rowHeight = ({ tree }) => (tree ? 28 : 30);
 const RAIL_CELL = 32;
@@ -270,7 +278,7 @@ export default class Spaces extends View {
     const sp = spaces(), ps = panes();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
+    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null, term: terminalId(w, ps) }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];
@@ -409,7 +417,7 @@ export default class Spaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t) {
+  row({ w, i, g, tree, term }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = shared("space.colors") ?? {};
@@ -462,6 +470,7 @@ export default class Spaces extends View {
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
           .child(div().flex_shrink(0).max_w(150).truncate().text_color(t.foreground).child(w.name))
+          .when(Boolean(term), el => el.child(div().flex_none().ml(-3).text_size(11.5).text_color(t.dim).child(term)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
