@@ -1,0 +1,5 @@
+{
+  "name": "inline-images",
+  "version": "0.2.0",
+  "description": "Draws images Claude reads (Read on PNG/JPEG/GIF/WebP, image results from MCP tools) inline in the transcript"
+}

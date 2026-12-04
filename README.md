@@ -13,6 +13,14 @@ Mods for [Herdr](https://herdr.dev). Each folder holds one plugin, laid out like
 | [recent-spaces](recent-spaces/) | Ctrl+R lists the spaces you've closed, most recently used first, and reopens one with a terminal in its folder, on its machine, with its name back (VS Code's "Open Recent"). Type to filter. Ctrl+R again moves down, and letting go of Ctrl opens it. |
 | [tabard](tabard/) | Adds [tabard](https://github.com/wivuu/wivuu.tabard), the Claude Code profile switcher, to the + menu as its first agent. ⌘⇧T opens the menu from the keyboard, and 1 starts Tabard. A tab starts Claude Code with the folder's last profile, or tabard's picker in a new folder. |
 
+### Claude Code plugins
+
+[claude-plugins/](claude-plugins/) holds mods for Claude Code itself, each with a README that says how to load it.
+
+| Plugin | What it does |
+|---|---|
+| [inline-images](claude-plugins/inline-images/) | Draws the images Claude reads (PNG, JPEG, GIF, WebP, MCP screenshots) inline in the transcript, under the tool call, in Ghostty and other kitty-protocol terminals, Herdr included. |
+
 ## Installing
 
 Ask the agent in Herdr: "add https://github.com/onionhammer/herdr-plugins/tree/main/branch-picker". It follows Herdr's own steps for adding a mod.
