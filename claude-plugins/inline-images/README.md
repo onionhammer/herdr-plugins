@@ -25,13 +25,19 @@ Check it with `claude plugin validate <folder>` and `claude plugin test <folder>
 
 ## What it does on your machine
 
-- PNGs are drawn as they are. A JPEG, GIF, WebP or oversized PNG is converted to a PNG once, as the tool call finishes, by running `powershell.exe` with Windows' own image decoders (WPF/WIC; WebP needs the Webp Image Extension, which Windows 11 ships). That adds about 0.4 s to such a call. The image goes in on stdin and the PNG comes back on stdout: no files are written.
-- On macOS and Linux there is no `powershell.exe`, so only PNGs are drawn.
-- Converted PNGs are kept in the session's plugin state, not on disk and not past the session.
-- It makes no network calls and reads no files of its own.
+It decodes an image when its row is drawn, from the tool result Claude Code keeps. So it doesn't matter whether the mod was loaded when the image was read.
+
+- **PNG** is drawn as it is, on any OS.
+- **JPEG and GIF** are decoded inside the mod, on any OS, with no program run. JPEG uses a bundled copy of [jpeg-js](https://github.com/jpeg-js/jpeg-js) 0.4.4 (BSD-3-Clause, [hooks/vendor/](hooks/vendor/)), and GIF a small decoder in `hooks/decode.ts`. The pixels go to Claude Code as RGBA, scaled down to fit its 2 MiB cap (about 918×516 for a 16:9 screenshot). A 1568×882 JPEG takes about 0.2 s the first time, then comes from a cache of the last 32 images.
+- **WebP**, and a **PNG too big** to send as it is, go to the system's own converter, which writes a PNG at most 1024 px a side:
+  - Windows: `powershell.exe` with Windows' decoders (WPF/WIC; WebP needs the Webp Image Extension, which Windows 11 ships). The image goes in on stdin and the PNG comes back on stdout, with no files written. About 0.4 s.
+  - macOS: `sips`, which macOS ships. The image and the PNG are temporary files in `$TMPDIR`, removed afterwards.
+  - Linux: the first of ImageMagick (`magick`, `convert`), `dwebp` or `ffmpeg` that is installed, through temporary files in `$TMPDIR`. With none installed, these images aren't drawn.
+- It makes no network calls and keeps nothing on disk.
+
+The macOS and Linux converter paths are covered by tests with the programs mocked. They haven't been run on a Mac or a Linux machine.
 
 ## Limits
 
-- Images read before the mod loaded, and non-PNG images in a resumed session, are not drawn: they were never converted.
 - An animated GIF shows its first frame.
-- One row draws at most about 1.9 MB of images (the engine's cap is 2 MiB per drawing); the rest are left out.
+- One row draws at most about 1.9 MB of images. Several images in one row share that budget, and JPEG/GIF pictures are scaled down to their share.
