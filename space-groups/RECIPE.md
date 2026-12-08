@@ -123,6 +123,7 @@ Name groups of spaces, such as Personal, Work 1 and Work 2, and show one group a
     ```
 
   - The empty text becomes `` group ? `No agents in ${group.name}.` : "No agent status yet. …" ``.
+  - The [agents-overview](../agents-overview/) plugin's grid button, left of Sort, shown only when the layout has the overview, and `leaveOverview()` at the start of each agent row's click. Its `RECIPE.md` has the lines.
 - **The layout.** In a personal layout (clone `main` first: `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`), put the strip in the `sidebar` column right after `brand`:
 
   ```json

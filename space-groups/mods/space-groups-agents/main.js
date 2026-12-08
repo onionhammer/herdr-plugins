@@ -16,6 +16,32 @@ function find(node, id) {
   return null;
 }
 
+function parentOf(node, id) {
+  for (const child of node?.children ?? []) {
+    if (child?.id === id) return node;
+    const found = parentOf(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+// The agents-overview plugin: the stack that holds its grid of agents, when the
+// layout has one. The header's grid button opens and closes it.
+function overview() {
+  const stack = parentOf(layout(), "agents-overview");
+  if (stack?.type !== "stack") return null;
+  const kids = stack.children ?? [];
+  const main = kids.find((c) => c?.id !== "agents-overview");
+  return main ? { stack: stack.id, main: main.id, open: (stack.active ?? kids[0]?.id) === "agents-overview" } : null;
+}
+
+// Going to an agent from the list shows the panes again, even when the agent's
+// pane already has the keyboard (the overview closes by itself otherwise).
+function leaveOverview() {
+  const o = overview();
+  if (o?.open) run("layout.select", { stack: o.stack, child: o.main });
+}
+
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
@@ -202,7 +228,10 @@ export default class Agents extends View {
       .text_size(12.5)
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
-      .on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
+      .on_click(() => {
+        leaveOverview();
+        this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address);
+      })
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
@@ -227,6 +256,7 @@ export default class Agents extends View {
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
     const sort = sortOf();
+    const over = overview();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
@@ -318,7 +348,7 @@ export default class Agents extends View {
           .items_center()
           .gap(4)
           .hover((s) => s.bg(t.hover))
-          .on_click(() => run("pane.focus", { pane: a.pane }))
+          .on_click(() => { leaveOverview(); run("pane.focus", { pane: a.pane }); })
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(t.muted).child(String(i + 1)))
           .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
       }
@@ -362,7 +392,7 @@ export default class Agents extends View {
           else if (this.hovered === a.address) this.hovered = null;
           cx.notify();
         })
-        .on_click(() => run("pane.focus", { pane: a.pane }))
+        .on_click(() => { leaveOverview(); run("pane.focus", { pane: a.pane }); })
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
@@ -438,16 +468,28 @@ export default class Agents extends View {
             .items_center()
             .justify_between()
             .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
-            .child(
-              div()
-                .id("ag-sort")
-                .text_size(11)
-                .text_color(t.dim)
-                .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "space-groups-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
-                .tooltip(`Sort agents: ${sort.label}`)
-                .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
-            ),
+            .child(h_flex().flex_none().gap(10).items_center()
+              // The agents-overview plugin's grid, when the layout has it.
+              .when(Boolean(over), (el) => el.child(
+                div()
+                  .id("ag-overview")
+                  .text_size(11)
+                  .text_color(over.open ? t.accent : t.dim)
+                  .hover((s) => s.text_color(over.open ? t.accent : t.foreground))
+                  .on_click(() => run("agents-overview.toggle"))
+                  .tooltip(over.open ? "Back to the panes" : "Overview: watch every busy agent at once")
+                  .child(svg("mods/agents-overview/grid.svg").size(14)),
+              ))
+              .child(
+                div()
+                  .id("ag-sort")
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .hover((s) => s.text_color(t.foreground))
+                  .on_click(() => openOverlay({ mod: "space-groups-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
+                  .tooltip(`Sort agents: ${sort.label}`)
+                  .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
+              )),
         ),
       )
       .when(list.length === 0 && !collapsed, (el) =>
