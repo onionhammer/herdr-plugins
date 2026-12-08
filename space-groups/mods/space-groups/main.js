@@ -50,7 +50,11 @@ function state() {
   const g = record(shared(KEY));
   const groups = (Array.isArray(g.groups) ? g.groups : []).filter((x) => typeof x?.id === "string" && typeof x?.name === "string");
   const shown = groups.some((x) => x.id === g.shown) ? g.shown : null;
-  return { groups, of: record(g.of), shown, last: record(g.last) };
+  // The last group picked on purpose (a pill, a menu, Alt+PageUp/Down), and when.
+  // Following a space into its group doesn't stamp it, so other mods (the
+  // agents-overview plugin) can tell a pick from a follow.
+  const pick = typeof g.pick?.at === "number" ? { group: typeof g.pick.group === "string" ? g.pick.group : null, at: g.pick.at } : null;
+  return { groups, of: record(g.of), shown, last: record(g.last), pick };
 }
 
 const save = (g) => setShared(KEY, g);
@@ -62,7 +66,7 @@ const initial = (name) => [...name.trim()][0]?.toUpperCase() ?? "?";
 // the space last used in that group, else its first.
 function show(id, g = state()) {
   if (id === g.shown) return;
-  save({ ...g, shown: id });
+  save({ ...g, shown: id, pick: { group: id, at: Date.now() } });
   if (!id) return;
   const sp = spaces();
   if (g.of[sp.find((s) => s.active)?.id] === id) return;

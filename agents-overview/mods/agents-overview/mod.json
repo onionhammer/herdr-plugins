@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Agents overview",
+  "palette": [
+    { "title": "Agents overview", "command": "agents-overview.toggle", "words": "agents grid tiles watch working" }
+  ]
+}

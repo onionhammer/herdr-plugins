@@ -68,11 +68,12 @@ Name groups of spaces, such as Personal, Work 1 and Work 2, and show one group a
   - **Shared state**, `shared("space-groups")`:
 
     ```js
-    { groups: [{ id, name }], of: { [spaceId]: groupId }, shown: groupId | null, last: { [groupId]: spaceId } }
+    { groups: [{ id, name }], of: { [spaceId]: groupId }, shown: groupId | null, last: { [groupId]: spaceId },
+      pick: { group: groupId | null, at: msSinceEpoch } | null }
     ```
 
     It's read defensively: a missing or malformed field counts as empty, and a `shown` that names no group means All. Space ids are as `spaces()` gives them, `machine/` prefix included.
-  - **Showing a group:** `setShared` with the new `shown`, then `space.select {id}` for its last or first space, unless the active space is in it.
+  - **Showing a group:** `setShared` with the new `shown` and `pick: { group, at: Date.now() }`, then `space.select {id}` for its last or first space, unless the active space is in it. Following a space into its group (`track()`) changes `shown` but not `pick`, so another mod can tell a pick from a follow: the [agents-overview](../agents-overview/) plugin reopens its grid only on a pick.
   - From `herdr`: `spaces`, `machines`, `run` (`space.select`), `theme`, `shared` / `setShared` (`space-groups`, and `space.colors` read for avatars), `props`, `openOverlay` / `closeOverlay`, `nextCommand`, `layout` (the sidebar's width, for the rail).
 - **`mods/space-groups-spaces/`**: Herdr's `spaces` list, cloned (`herdr-app do mod.clone '{"name":"spaces","as":"space-groups-spaces"}'`, from spaces 0.1.15). Added to it:
 
@@ -123,6 +124,7 @@ Name groups of spaces, such as Personal, Work 1 and Work 2, and show one group a
     ```
 
   - The empty text becomes `` group ? `No agents in ${group.name}.` : "No agent status yet. …" ``.
+  - The [agents-overview](../agents-overview/) plugin's grid button, left of Sort, shown only when the layout has the overview, and `leaveOverview()` at the start of each agent row's click. Its `RECIPE.md` has the lines.
 - **The layout.** In a personal layout (clone `main` first: `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`), put the strip in the `sidebar` column right after `brand`:
 
   ```json
