@@ -272,13 +272,22 @@ export default class AgentsOverview extends View {
     }
     if (this.role !== "controller") return;
     this.wasOpen = false;
-    this.group = null; // the space group shown when the tiles were picked
     this.chain = Promise.resolve(); // layout writes, one at a time
     this.writing = null; // the signature being written
     this.failed = null; // a signature whose write didn't take, not retried at once
+    this.opening = false;
+    // Space groups: each group (or "" for All) the overview was open in when you
+    // last left it, the group shown at the last look, and the last group pick
+    // already handled. See switched().
+    this.openIn = {};
+    this.lastGroup = undefined;
+    this.pickSeen = shared("space-groups")?.pick?.at ?? null;
+    this.settleUntil = 0; // until then, the keyboard moving is the group switch's doing
     try {
       const s = JSON.parse(localStorage.getItem("size") ?? "null");
       if (s?.width > 0 && s?.height > 0) { bus.width ||= s.width; bus.height ||= s.height; }
+      const o = JSON.parse(localStorage.getItem("open") ?? "{}");
+      if (o && typeof o === "object") for (const k of Object.keys(o)) if (o[k] === true) this.openIn[k] = true;
     } catch {}
     cx.spawn(async (cx) => {
       for (;;) {
@@ -309,15 +318,58 @@ export default class AgentsOverview extends View {
       notify({ title: "Agents overview", body: `This layout has no "${OVERVIEW}" stack child: add it from the agents-overview recipe.`, level: "warning" });
       return;
     }
-    if (n.open) return;
+    if (n.open || this.opening) return;
+    this.opening = true;
+    try {
+      bus.from = focusNow();
+      this.failed = null; // a write that didn't take before gets another go
+      // Fresh: only the agents busy now. Tiles stay put while it's open.
+      await this.write(cx, busy());
+      const now = nodes();
+      if (now) run("layout.select", { stack: now.stack.id, child: OVERVIEW });
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  // Notes whether the overview is open in a space group, kept across restarts.
+  remember(group, open) {
+    if (this.opening || Boolean(this.openIn[group]) === open) return;
+    if (open) this.openIn[group] = true;
+    else delete this.openIn[group];
+    localStorage.setItem("open", JSON.stringify(this.openIn));
+  }
+
+  // The shown space group changed. Picked on purpose (a pill, Alt+PageUp/Down),
+  // each group shows what it showed when you left it: the overview, freshly
+  // filled with its agents, or its panes. Followed (Alt+1-9, a notification:
+  // you went to a space in another group), you went somewhere, so the overview
+  // closes, as it does for any other move.
+  switched(cx, n, from, to) {
+    this.lastGroup = to;
+    const pick = shared("space-groups")?.pick;
+    const stamped = typeof pick?.at === "number";
+    const picked = stamped && pick.at !== this.pickSeen && (pick.group ?? "") === to;
+    if (stamped) this.pickSeen = pick.at;
+    if (!picked) {
+      if (n.open) {
+        this.remember(from, false);
+        closeOverview(false);
+      }
+      return;
+    }
+    // The pick also selects a space in the group, which moves the keyboard.
+    this.settleUntil = Date.now() + 800;
+    if (!this.openIn[to]) {
+      if (n.open) { bus.from = null; showMain(); }
+      return;
+    }
+    if (!n.open) {
+      this.open(cx).catch((e) => notify({ title: "Agents overview", body: String(e?.message ?? e), level: "error" }));
+      return;
+    }
     bus.from = focusNow();
-    this.failed = null; // a write that didn't take before gets another go
-    const group = shownGroup();
-    this.group = group?.id ?? null;
-    // Fresh: only the agents busy now. Tiles stay put while it's open.
-    await this.write(cx, busy(group));
-    const now = nodes();
-    if (now) run("layout.select", { stack: now.stack.id, child: OVERVIEW });
+    this.write(cx, busy());
   }
 
   size() {
@@ -379,12 +431,18 @@ export default class AgentsOverview extends View {
     return test();
   }
 
-  // After every render and every size report: while open, follow a click on a
-  // tile's terminal, close when the keyboard went somewhere else, and keep the
-  // tiles in step.
+  // After every render and every size report: follow a change of space group;
+  // while open, follow a click on a tile's terminal, close when the keyboard
+  // went somewhere else, and keep the tiles in step.
   reconcile(cx) {
     const n = nodes();
-    if (!n?.open) {
+    if (!n) return;
+    const group = shownGroup();
+    const gid = group?.id ?? "";
+    this.lastGroup ??= gid;
+    if (gid !== this.lastGroup) return this.switched(cx, n, this.lastGroup, gid);
+    this.remember(gid, n.open);
+    if (!n.open) {
       this.wasOpen = false;
       return;
     }
@@ -392,23 +450,22 @@ export default class AgentsOverview extends View {
       // Opened here, or shown again by the layout (a restart with it open).
       this.wasOpen = true;
       bus.from ??= focusNow();
-      this.group = shownGroup()?.id ?? null;
     }
     const tiles = tileAddresses();
     const f = focused();
     // A click on a tile's terminal gives that terminal block the keyboard.
     if (f && !f.pane && f.terminal && tiles.includes(f.terminal)) return go(f.terminal);
     // Another space, tab or pane got the keyboard (the sidebar, the tab bar,
-    // Ctrl+Tab): back to the panes, which show it.
+    // Ctrl+Tab): back to the panes, which show it. Right after a group pick, the
+    // keyboard is still landing in that group's space.
     const from = bus.from;
-    if (f && from && (f.space !== from.space || f.tab !== from.tab || (f.pane && f.pane !== from.pane))) return closeOverview(false);
+    if (Date.now() < this.settleUntil) bus.from = focusNow();
+    else if (f && from && (f.space !== from.space || f.tab !== from.tab || (f.pane && f.pane !== from.pane))) return closeOverview(false);
     if (this.writing) return;
     // Tiles stay while their agent does, whatever its status; agents that get
-    // busy join. Another space group starts over.
-    const group = shownGroup();
-    const fresh = (group?.id ?? null) !== this.group;
-    this.group = group?.id ?? null;
-    const keep = new Set(fresh ? [] : tiles);
+    // busy join. Only the shown group's.
+    const mine = new Set(agents().filter(inGroup(group)).map((a) => a.address));
+    const keep = new Set(tiles.filter((a) => mine.has(a)));
     const want = new Set(busy(group));
     const list = agents().map((a) => a.address).filter((a) => keep.has(a) || want.has(a));
     this.write(cx, list);
@@ -442,8 +499,17 @@ export default class AgentsOverview extends View {
     const open = Boolean(nodes()?.open);
     // Opening hands it the keyboard, so Esc and 1-9 work and typing doesn't go
     // into the hidden pane.
-    if (open && !this.wasOpen) cx.timer.after(0, () => this.handle.focus());
+    // A group pick that keeps it open selects that group's space, which moves
+    // the keyboard to a pane: take it back once that has landed.
+    const group = shownGroup();
+    const gid = group?.id ?? "";
+    if (open && (!this.wasOpen || gid !== this.focusGroup)) {
+      const take = () => { if (nodes()?.open) this.handle.focus(); };
+      cx.timer.after(0, take);
+      if (this.wasOpen) cx.timer.after(250, take);
+    }
     this.wasOpen = open;
+    this.focusGroup = gid;
     const list = tileAddresses();
     const all = new Map(agents().map((a) => [a.address, a]));
     const counts = {};
@@ -451,7 +517,6 @@ export default class AgentsOverview extends View {
       const s = all.get(address)?.status;
       if (s) counts[s] = (counts[s] ?? 0) + 1;
     }
-    const group = shownGroup();
     const close = div()
       .id("ao-close")
       .flex_none()

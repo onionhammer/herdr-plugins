@@ -24,6 +24,7 @@ Watch every busy agent at once. A grid button in the agents list's header, next 
 - **Going to an agent.** Click a tile's header or its terminal, or press 1–9. The overview closes, then `space.select {id}` if it's in another space, `tab.select {id}` if it's not the shown tab, and `pane.focus {pane}`.
 - **Going back.** The button again, the bar's ×, or Esc (while the bar has the keyboard) shows the panes, and the keyboard goes back to the pane that had it.
 - **Going anywhere else closes it.** If another space, tab or pane gets the keyboard (a space or agent in the sidebar, a tab in the tab bar, Ctrl+Tab, a notification), the overview closes and you see where you went. A click on an agent in the agents list closes it even when that agent's pane already had the keyboard.
+- **Each space group remembers it.** Switching groups with a pill (or Alt+PageUp/PageDown) shows each group as you left it. If the overview was open in Work when you switched to Personal, switching back to Work opens it again, filled afresh with Work's busy agents. A group where it was closed shows its panes. If both groups had it open, it stays open and swaps to the other group's agents, and the bar takes the keyboard back. Going to another group's space some other way (Alt+1…9, a notification) counts as going somewhere: the overview closes, and the group you left forgets it. All counts as a group. The memory is kept across restarts.
 - **Tiles stay put while it's open.** An agent that turns idle keeps its tile (its header says idle), so a finished agent's last screen stays where you were watching it. An agent that becomes busy gets a tile. A tile goes when its agent does (the tab closes, or the program stops reporting a status). Each change rewrites the grid, and the shape is worked out again. Showing another space group starts over with that group's busy agents.
 - **The next time it opens,** idle agents are left out again.
 - **Resizing the window** reshapes the grid when another column count would give the tiles more room.
@@ -33,16 +34,18 @@ Watch every busy agent at once. A grid button in the agents list's header, next 
   - `done` (finished while you weren't looking): a tile, "Done".
   - `idle`: no tile when it opens. A tile that turns idle while open stays, with a ring.
 - **Terminal sizes.** A terminal in a tile is resized to the tile, so the agent redraws at that width. When the overview closes, Herdr gives each terminal its pane's size again.
-- **What's remembered.** Whether it's open is the stack's selected child, a layout click Herdr keeps across restarts. The grid's last measured size is kept in the controller's `localStorage`.
+- **What's remembered.** Whether it's open is the stack's selected child, a layout click Herdr keeps across restarts. The groups it's open in and the grid's last measured size are kept in the controller's `localStorage`.
 
 ## Built from
 
 - **`mods/agents-overview/`**: `main.js`, `mod.json` and `grid.svg`. `mod.json` is `{ "place": "none", "title": "Agents overview", "palette": [{ "title": "Agents overview", "command": "agents-overview.toggle", "words": "agents grid tiles watch working" }] }`. One mod, told apart by `props.role`:
   - `"controller"` floats on the layout root and draws an empty `div()`. Floats are always shown, so it gets `agents-overview.toggle`, `.open` and `.close` from `nextCommand()`. After every render (`cx.timer.after(0, …)`) and whenever the bar or the measure block reports a new size, it reconciles while the overview is open:
-    1. If `focused()` has no `pane` and its `terminal` is one of the tiles', a tile's terminal was clicked: go there.
-    2. If `focused()`'s space or tab differs from when it opened, or it has another non-null pane: close.
-    3. Otherwise it works out the tile list (the tiles still in `agents()`, plus the busy agents) and the column count, and rewrites the grid if either changed.
-  - `"bar"` is the bar. Its root's `on_size_change` reports the grid's width. It has a focus handle that it focuses when it sees the overview open, and handles `escape` and `1`–`9` in `on_key_down`.
+    1. If the shown space group changed, it handles that (below) and stops. Otherwise it notes whether the overview is open in this group (`""` for All), in `localStorage`.
+    2. If `focused()` has no `pane` and its `terminal` is one of the tiles', a tile's terminal was clicked: go there.
+    3. If `focused()`'s space or tab differs from when it opened, or it has another non-null pane: close. For 800 ms after a group pick it only notes the new focus, because the pick's `space.select` is still moving the keyboard.
+    4. Otherwise it works out the tile list (the tiles still in `agents()` and in the shown group, plus the busy agents) and the column count, and rewrites the grid if either changed.
+  - **A group change** is a pick when `shared("space-groups").pick` (`{ group, at }`, stamped by space-groups' `show()`) names the new group and has an `at` it hasn't handled yet. On a pick, it opens the overview if the new group had it open, refills it if it's already open, or shows the panes if not. Anything else is a follow (space-groups showing the group of a space you went to): it closes the overview and forgets it for the group you left. Without the stamp (an older space-groups), every change counts as a follow.
+  - `"bar"` is the bar. Its root's `on_size_change` reports the grid's width. It has a focus handle that it focuses when it sees the overview open, or the group change while it's open (again 250 ms later, once the pick's space has taken the keyboard), and handles `escape` and `1`–`9` in `on_key_down`.
   - `"tile"` is a tile's header, `props.terminal` its agent's address. A 30 s timer moves its duration on.
   - `"measure"` is a 0 px wide block beside the grid. Its `on_size_change` reports the grid's height.
   - `"empty"` is the card shown when the grid has no tiles.
@@ -136,3 +139,5 @@ Watch every busy agent at once. A grid button in the agents list's header, next 
 - An agent finishing while it's open keeps its tile, now saying Done or idle. An agent starting work gets a tile.
 - With no busy agents, it shows "No agents at work".
 - With a space group shown, only that group's agents get tiles, and the bar says "in <group>".
+- Open it in Work, click the Personal pill: Personal's panes show. Click Work: the overview is back with Work's agents. Open it in Personal too, and switching pills keeps it open with each group's agents.
+- With it open in Work, `herdr-app do space.select --id <a Personal space>` closes it, and clicking the Work pill afterwards shows Work's panes.
