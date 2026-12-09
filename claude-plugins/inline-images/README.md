@@ -4,6 +4,16 @@ A Claude Code mod that draws the images Claude reads right in the transcript, un
 
 Pictures are fitted to the terminal: at most 100 columns wide and 24 rows tall, never blown up much past their own size.
 
+## A larger view
+
+A picture opens by itself over the whole window, as large as the window allows (up to four times its inline size). Click it there or press Esc to go back. Three ways in:
+
+- Click the picture. In a terminal this needs Claude Code's fullscreen rendering (`"tui": "fullscreen"`), which is what reports clicks.
+- `/view-image` opens the newest picture, from the keyboard.
+- In the desktop app, right-click the row and pick **View image larger**. Claude Code offers mods a right-click menu only there, not in a terminal.
+
+A folded row's pictures share one size budget, so the larger view of a JPEG or GIF there is also sharper.
+
 ## Where it draws
 
 - Terminals with the kitty graphics protocol: Ghostty, kitty. Also through Herdr.
@@ -40,4 +50,5 @@ The macOS and Linux converter paths are covered by tests with the programs mocke
 ## Limits
 
 - An animated GIF shows its first frame.
+- The larger view draws the same 1.9 MB at most, so a big JPEG is enlarged from its scaled-down pixels (about 918×516 for a 16:9 screenshot), not from the original.
 - One row draws at most about 1.9 MB of images. Several images in one row share that budget, and JPEG/GIF pictures are scaled down to their share.
