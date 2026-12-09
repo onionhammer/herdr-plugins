@@ -92,12 +92,18 @@ function nodes(tree = layout()) {
 
 const safe = (address) => address.replace(/[^A-Za-z0-9_-]/g, "-");
 
-// The tile ids the grid shows, row by row.
-function gridRows(grid) {
+// The grid's tiles, row by row.
+function gridTiles(grid) {
   return (grid?.children ?? [])
     .filter((r) => r?.type === "row")
-    .map((r) => (r.children ?? []).map((t) => String(t?.id ?? "")).filter((id) => id.startsWith(TILE)));
+    .map((r) => (r.children ?? []).filter((t) => String(t?.id ?? "").startsWith(TILE)));
 }
+
+// The tile ids the grid shows, row by row.
+const gridRows = (grid) => gridTiles(grid).map((r) => r.map((t) => String(t.id)));
+
+// The same with each tile's outline color, which says done or needs you.
+const gridLook = (grid) => JSON.stringify(gridTiles(grid).map((r) => r.map((t) => [String(t.id), t.border?.color ?? "border"])));
 
 // The addresses of the tiles shown, in grid order, for agents that are still
 // agents. A tile's id carries its address; agents() has the real one.
@@ -106,11 +112,19 @@ function tileAddresses(tree = layout()) {
   return gridRows(nodes(tree)?.grid).flat().map((id) => byId.get(id)).filter(Boolean);
 }
 
+// A tile's outline: the theme's "done" or "blocked" color for an agent that has
+// finished or needs you, else the plain border.
+function tone(address) {
+  const a = agents().find((x) => x.address === address);
+  const status = a ? shownStatus(a) : null;
+  return status === "done" || status === "blocked" ? status : "border";
+}
+
 function tileNode(address) {
   const s = safe(address);
   return {
     id: TILE + s, type: "column", background: "background", radius: 10,
-    border: { width: 1, color: "border" }, focus: { border: { width: 1, color: "accent" } },
+    border: { width: 1, color: tone(address) }, focus: { border: { width: 1, color: "accent" } },
     children: [
       { id: HEAD + s, type: "block", size: { px: HEAD_H }, content: { mod: MOD, props: { role: "tile", terminal: address } } },
       { id: TERM + s, type: "block", content: { terminal: address } },
@@ -136,8 +150,8 @@ function gridChildren(list, cols) {
   }));
 }
 
-// What gridRows() reads back once the window has these children.
-const signature = (list, cols) => JSON.stringify(rowsFor(list, cols).map((r) => r.map((a) => TILE + safe(a))));
+// What gridLook() reads back once the window has these children.
+const signature = (list, cols) => JSON.stringify(rowsFor(list, cols).map((r) => r.map((a) => [TILE + safe(a), tone(a)])));
 
 // ── the grid's shape ──────────────────────────────────────────────────────
 
@@ -173,6 +187,19 @@ const inGroup = (group) => (a) => !group || group.has(a.space);
 // weren't looking. In the agents list's space order.
 function busy(group = shownGroup()) {
   return agents().filter((a) => WATCH.has(a.status)).filter(inGroup(group)).map((a) => a.address);
+}
+
+// "done" turns "idle" as soon as the agent is looked at, and a tile is a look.
+// So an agent seen working that then stops counts as done here until you go to
+// it, it works again, or the overview is opened afresh. Shared by every copy.
+const lastStatus = new Map();
+const finished = new Set();
+function shownStatus(a) {
+  const was = lastStatus.get(a.address);
+  if (a.status === "working" || a.status === "blocked") finished.delete(a.address);
+  else if (was === "working") finished.add(a.address);
+  lastStatus.set(a.address, a.status);
+  return a.status === "idle" && finished.has(a.address) ? "done" : a.status;
 }
 
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
@@ -216,6 +243,7 @@ function closeOverview(back) {
 
 // The agent's space, tab and pane, as Ctrl+Tab goes there.
 function go(address) {
+  finished.delete(address);
   bus.from = null;
   showMain();
   const a = agents().find((x) => x.address === address);
@@ -229,13 +257,16 @@ function go(address) {
 
 // ── drawing bits ──────────────────────────────────────────────────────────
 
+// The flash of an agent that needs you.
+const PULSE = { from: 0.25, to: 1, period: 900 };
+
 const LABEL = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
 
 function badge(t, status) {
   if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
   if (status === "blocked" || status === "done") {
     const c = t[status];
-    return div().flex_none().px(6).h(18).rounded(5).bg(c + "26").text_size(10.5).font_semibold().text_color(c)
+    return div().flex_none().px(7).h(18).rounded(5).bg(c).text_size(10.5).font_bold().text_color(t.background)
       .flex().items_center().child(LABEL[status]);
   }
   if (status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
@@ -245,7 +276,8 @@ function badge(t, status) {
 function glyph(t, status) {
   if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900);
   if (status === "idle") return div().size(7).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
-  return div().size(7).flex_none().rounded(4).bg(t[status] ?? t.dim);
+  const dot = div().size(7).flex_none().rounded(4).bg(t[status] ?? t.dim);
+  return status === "blocked" ? dot.loop("opacity", PULSE) : dot;
 }
 
 function programIcon(p, size, color) {
@@ -324,6 +356,8 @@ export default class AgentsOverview extends View {
       bus.from = focusNow();
       this.failed = null; // a write that didn't take before gets another go
       // Fresh: only the agents busy now. Tiles stay put while it's open.
+      lastStatus.clear();
+      finished.clear();
       await this.write(cx, busy());
       const now = nodes();
       if (now) run("layout.select", { stack: now.stack.id, child: OVERVIEW });
@@ -382,13 +416,13 @@ export default class AgentsOverview extends View {
     const cols = bestCols(list.length, width, height);
     const sig = signature(list, cols);
     // Most calls find the grid as it should be: nothing to queue.
-    if (!this.writing && JSON.stringify(gridRows(nodes()?.grid)) === sig) return Promise.resolve();
+    if (!this.writing && gridLook(nodes()?.grid) === sig) return Promise.resolve();
     const job = this.chain.then(async () => {
-      if (JSON.stringify(gridRows(nodes()?.grid)) === sig || sig === this.failed) return;
+      if (gridLook(nodes()?.grid) === sig || sig === this.failed) return;
       this.writing = sig;
       try {
         if (!(await this.writeFile(gridChildren(list, cols)))) return;
-        const took = await this.until(cx, () => JSON.stringify(gridRows(nodes()?.grid)) === sig, 2000);
+        const took = await this.until(cx, () => gridLook(nodes()?.grid) === sig, 2000);
         this.failed = took ? null : sig;
       } finally {
         this.writing = null;
@@ -514,7 +548,8 @@ export default class AgentsOverview extends View {
     const all = new Map(agents().map((a) => [a.address, a]));
     const counts = {};
     for (const address of list) {
-      const s = all.get(address)?.status;
+      const a = all.get(address);
+      const s = a ? shownStatus(a) : null;
       if (s) counts[s] = (counts[s] ?? 0) + 1;
     }
     const close = div()
@@ -568,7 +603,10 @@ export default class AgentsOverview extends View {
   tile(t) {
     const address = props()?.terminal ?? "";
     const a = agents().find((x) => x.address === address) ?? null;
-    const status = a?.status ?? null;
+    const status = a ? shownStatus(a) : null;
+    const blocked = status === "blocked";
+    const loud = blocked || status === "done"; // filled, so quiet text goes brighter
+    const quiet = loud ? t.foreground : t.dim;
     const space = a ? spaces().find((s) => s.id === a.space) : null;
     const tab = space?.tabs.find((x) => x.id === a.tab);
     const name = a?.space_name || space?.name || address;
@@ -582,21 +620,24 @@ export default class AgentsOverview extends View {
       .px(10)
       .gap(8)
       .items_center()
-      .bg(status === "blocked" ? t.blocked + "1f" : t.background)
+      .relative()
+      .bg(status === "done" ? t.done + "4d" : t.background)
       .border_b(1)
-      .border_color(t.border)
+      .border_color(loud ? t[status] : t.border)
       .text_size(12)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click(() => go(address))
-      .when(index >= 0 && index < 9, (el) => el.child(div().flex_none().w(10).text_size(11).text_color(t.dim).child(String(index + 1))))
+      // Needs you: the whole header flashes.
+      .when(blocked, (el) => el.child(div().absolute().inset_0().bg(t.blocked).loop("opacity", { from: 0.1, to: 0.55, period: 900 })))
+      .when(index >= 0 && index < 9, (el) => el.child(div().flex_none().w(10).text_size(11).text_color(quiet).child(String(index + 1))))
       .when(Boolean(pic), (el) => el.child(pic))
       .when(Boolean(space), (el) => el.child(h_flex().size(14).flex_none().rounded(4).bg(spaceColor(t, space)).items_center().justify_center()
         .text_size(9).font_bold().text_color("#ffffff").child([...(space.name ?? "?")][0]?.toUpperCase() ?? "?")))
       .child(div().flex_none().max_w(220).truncate().font_medium().text_color(status === "idle" ? t.muted : t.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(detail ? `· ${detail}` : ""))
-      .when(Boolean(machine), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(machine)))
-      .when(Boolean(a?.since), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(Date.now() - a.since))))
+      .child(div().flex_1().min_w(0).truncate().text_color(quiet).child(detail ? `· ${detail}` : ""))
+      .when(Boolean(machine), (el) => el.child(div().flex_none().text_size(10.5).text_color(quiet).child(machine)))
+      .when(Boolean(a?.since), (el) => el.child(div().flex_none().text_size(11).text_color(quiet).child(duration(Date.now() - a.since))))
       .child(badge(t, status));
   }
 
