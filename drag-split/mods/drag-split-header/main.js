@@ -8,6 +8,10 @@
 // header and drag out of it to move this pane onto the tab bar (a tab of its
 // own) or onto another pane. It also tells drag-split where it is in the
 // window, which is where its pane is.
+//
+// With the read-aloud plugin turned on, Claude Code panes also get a speaker
+// that toggles reading Claude's replies aloud, and a skip button while one is
+// read (readAloud below).
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -86,6 +90,59 @@ export default class Pane extends View {
       .child(svg(`mods/drag-split-header/${icon}.svg`).size(14));
   }
 
+  // The read-aloud plugin's speaker, on Claude's panes while it's turned on. A
+  // toggle: on, Claude's last reply and each one after it are read aloud; off
+  // stops. While this pane's reply is read, a skip button sits left of it: it
+  // skips that reply and leaves the pane followed. The read-aloud mod does the
+  // reading; these ask it through shared state.
+  readAloud(t, p) {
+    if (shared("read-aloud")?.enabled !== true || !p.terminal) return null;
+    if (p.app !== "claude-code" && p.program?.key !== "claude") return null;
+    const following = shared("read-aloud.follow")?.[p.terminal] === true;
+    const now = shared("read-aloud.now");
+    const state = now?.terminal === p.terminal ? now.state : null;
+    const lit = following || Boolean(state);
+    const icon = state === "loading"
+      ? svg("mods/workspace-chrome/spinner.svg").size(14).spin(900)
+      : state === "playing"
+        ? svg("mods/read-aloud/speaker.svg").size(14).loop("opacity", { from: 0.45, to: 1, period: 1100 })
+        : svg("mods/read-aloud/speaker.svg").size(14);
+    const tip = following
+      ? "Stop reading Claude's replies aloud"
+      : state ? "Stop reading" : "Read Claude's replies aloud as they come";
+    const speaker = div()
+      .id(`ph-read-${p.pane}`)
+      .flex_none()
+      .p(3)
+      .rounded(4)
+      .text_color(lit ? t.accent : t.dim)
+      .when(following, (el) => el.bg(t.accent + "24"))
+      .hover((s) => s.bg(lit ? t.accent + "3d" : t.hover).text_color(lit ? t.accent : t.foreground))
+      .tooltip(tip)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        setShared("read-aloud.ask", { terminal: p.terminal, at: Date.now() });
+      })
+      .child(icon);
+    if (!state) return speaker;
+    const skip = div()
+      .id(`ph-skip-${p.pane}`)
+      .flex_none()
+      .p(3)
+      .rounded(4)
+      .text_color(t.accent)
+      .hover((s) => s.bg(t.accent + "3d"))
+      .tooltip("Skip this reply")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        setShared("read-aloud.skip", { terminal: p.terminal, at: Date.now() });
+      })
+      .child(svg("mods/read-aloud/skip.svg").size(14));
+    return h_flex().flex_none().items_center().gap(2).child(skip).child(speaker);
+  }
+
   render(cx) {
     const t = theme();
     const p = this.me();
@@ -95,6 +152,7 @@ export default class Pane extends View {
     const st = p.status;
     const pane = p.pane;
     const bottom = paneFrame(layout())?.header?.position === "bottom";
+    const speaker = this.readAloud(t, p);
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -134,6 +192,7 @@ export default class Pane extends View {
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
+      .when(Boolean(speaker), el => el.child(speaker))
       .when(this.hovered, el => el
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))

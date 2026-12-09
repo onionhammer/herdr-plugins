@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "title": "Read aloud",
+  "palette": [
+    { "title": "Read aloud: turn on or off", "command": "read-aloud.toggle", "words": "speech tts voice speak claude reply" },
+    { "title": "Read aloud: follow the focused agent", "command": "read-aloud.follow", "words": "speech tts voice speak claude reply auto automatic" },
+    { "title": "Read aloud: read the focused agent's last reply", "command": "read-aloud.read", "words": "speech tts voice speak claude reply once" },
+    { "title": "Read aloud: skip this reply", "command": "read-aloud.skip", "words": "speech tts voice next skip" },
+    { "title": "Read aloud: stop", "command": "read-aloud.stop", "words": "speech tts voice silence quiet" }
+  ]
+}
