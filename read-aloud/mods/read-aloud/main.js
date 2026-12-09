@@ -1,26 +1,24 @@
-// Read aloud: speaks Claude's replies. The speaker on a Claude pane's header is
-// a toggle: click it and that pane is followed. Its last reply is read now (or,
-// if Claude is mid-turn, the reply it's working on once it lands), and every
-// reply after that, until you click it again. Replies from several followed
-// panes are read one after another. While a pane's reply is read, a skip
-// button beside its speaker skips that reply; the pane stays followed. From
-// the palette: "Read aloud: follow the focused agent" (the same toggle), "Read
-// aloud: read the focused agent's last reply" (once), "Read aloud: skip this
-// reply" (the one being read, whichever pane; the next waiting one starts),
-// "Read aloud: stop" (silence now and drop the waiting ones, following stays
-// on) and "Read aloud: turn on or off" (hides the speakers and stops everything).
+// Read aloud: speaks Claude's replies. One speaker in the tab bar, at the top
+// of the window, is the switch for the whole app. On, the focused Claude pane's
+// last reply is read now, and from then on every Claude pane's reply is read as
+// it lands, until the speaker is clicked again. Replies from several panes are
+// read one after another. While a reply is read, a skip button beside the
+// speaker skips it. From the palette: "Read aloud: turn on or off" (the same
+// switch), "Read aloud: read the focused agent's last reply" (once, on or off),
+// "Read aloud: skip this reply" (the next waiting one starts) and "Read aloud:
+// stop" (silence now and drop the waiting ones; it stays on).
 //
-// A followed pane's new reply is read only once you look at it. Herdr marks a
-// turn that ends while you aren't looking "done" (the dot), and "idle" when you
-// look: a reply that lands while its agent is done waits, and is read the moment
-// it turns idle. One that ends while you're looking is read at once.
+// A new reply is read only once you look at its pane. Herdr marks a turn that
+// ends while you aren't looking "done" (the dot), and "idle" when you look: a
+// reply that lands while its agent is done waits, and is read the moment it
+// turns idle. One that ends while you're looking is read at once.
 //
 // Where the words come from: Herdr can't see Claude's reply, so the Claude Code
 // plugin claude-plugins/read-aloud writes it at the end of each turn to
 //   <app home>/read-aloud/replies/<terminal>.json      ({ text, at, turn })
-// (on the agent's own machine, for a space on another one). A followed agent
-// going from working to idle or done means a turn ended: its reply is read
-// when the file has a turn not read yet.
+// (on the agent's own machine, for a space on another one). While it's on, a
+// Claude agent going from working to idle or done means a turn ended: its
+// reply is read when the file has a turn not read yet.
 //
 // Where the voice comes from: an OpenAI-style speech server (POST
 // <url>/audio/speech, e.g. Kokoro behind llama-swap), set in
@@ -48,15 +46,13 @@
 // The player writes its process id first, so stopping kills it.
 //
 // One copy, the "controller", floats on the layout root and draws nothing:
-// floats are always shown, so it gets read-aloud.toggle / .follow / .read /
-// .skip / .stop. Shared state, for the pane header's buttons:
-//   "read-aloud"         { enabled }                 the on/off switch
-//   "read-aloud.follow"  { [terminal]: true }        the followed panes' terminals (kept across restarts)
+// floats are always shown, so it gets read-aloud.toggle / .read / .skip /
+// .stop. Shared state, for the tab bar's buttons:
+//   "read-aloud"         { on }                      the switch (kept across restarts); the
+//                                                    speaker's click flips it
 //   "read-aloud.now"     { terminal, state } | null  what's being read: "loading" | "playing"
-//   "read-aloud.ask"     { terminal, at }            a speaker's click: toggle following that
-//                                                    terminal (or stop it, if it's read once)
-//   "read-aloud.skip"    { terminal, at }            a skip button's click: skip that terminal's
-//                                                    reply, if it's the one being read
+//   "read-aloud.skip"    { at }                      the skip button's click: skip the reply
+//                                                    being read
 
 import { View, div } from "gpui-kit";
 import {
@@ -67,9 +63,7 @@ import * as fs from "fs/promises";
 import { REWRITE, briefOf, chunks, sections, speakable, summaryPrompt, wordCount } from "./speech.js";
 
 const STATE = "read-aloud";
-const FOLLOW = "read-aloud.follow";
 const NOW = "read-aloud.now";
-const ASK = "read-aloud.ask";
 const SKIP = "read-aloud.skip";
 const TITLE = "Read aloud";
 
@@ -166,14 +160,8 @@ async function kill(pid) {
   } catch {}
 }
 
-const follows = () => shared(FOLLOW) ?? {};
-
-function setFollow(terminal, on) {
-  const next = { ...follows() };
-  if (on) next[terminal] = true;
-  else delete next[terminal];
-  setShared(FOLLOW, next);
-}
+// Claude Code's agents: the ones whose replies are saved.
+const claudes = () => agents().filter((a) => a.app === "claude-code" || a.program?.key === "claude");
 
 export default class ReadAloud extends View {
   init(_props, cx) {
@@ -181,17 +169,18 @@ export default class ReadAloud extends View {
     this.current = null; // { terminal, run } being read
     this.player = null; // { pidFile, done } while a piece plays
     this.queue = []; // { terminal, reply } waiting their turn
-    this.seen = {}; // terminal → the turn id of the reply read last (or there when following began)
+    this.seen = {}; // terminal → the turn id of the reply read last (or there when it was turned on)
     this.prev = {}; // terminal → { status, since } at the last look, to see a turn end
     this.fetching = new Set(); // terminals whose new reply is being waited for
     this.pending = {}; // terminal → a new reply waiting for you to look at its pane
-    this.pruned = Date.now(); // the last time follows of gone terminals were dropped
-    this.askSeen = shared(ASK)?.at ?? 0; // an ask from before this start is history
-    this.skipSeen = shared(SKIP)?.at ?? 0; // and so is a skip
+    this.pruned = Date.now(); // the last time what's kept of gone terminals was dropped
+    this.was = this.enabled(); // the switch at the last look, to see it flip
+    this.skipSeen = shared(SKIP)?.at ?? 0; // a skip from before this start is history
     this.told = null; // the last model trouble told about, so it's said once
     if (checking()) return;
-    if (shared(STATE) == null) setShared(STATE, { enabled: true });
     if (shared(NOW)) setShared(NOW, null);
+    // Left by the version with a speaker on each pane.
+    for (const old of ["read-aloud.follow", "read-aloud.ask"]) if (shared(old) != null) setShared(old, null);
     cx.spawn(async () => {
       await fs.mkdir(home("audio"), { recursive: true });
       // Pieces a reading cut short by a quit or a reload left behind.
@@ -200,32 +189,23 @@ export default class ReadAloud extends View {
         await fs.writeFile(home("config.json"), JSON.stringify(DEFAULTS, null, 2) + "\n");
       }
     });
-    // Followed panes from before this start: their current reply has been heard.
-    cx.spawn(async () => {
-      for (const terminal of Object.keys(follows())) {
-        const reply = await loadReply(terminal).catch(() => null);
-        if (!(terminal in this.seen)) this.seen[terminal] = reply?.turn ?? null;
-      }
-    });
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if (command === "toggle") this.toggle(cx);
+        if (command === "toggle") this.toggle();
         else if (command === "stop") cx.spawn((cx) => this.silence(cx));
-        else if (command === "skip") cx.spawn((cx) => this.skip(cx, null));
-        else if (command === "read" || command === "follow") {
+        else if (command === "skip") cx.spawn((cx) => this.skip(cx));
+        else if (command === "read") {
           const terminal = focused()?.terminal;
-          if (!this.enabled()) notify({ title: TITLE, body: "Read aloud is off. Turn it on from the palette first.", level: "info", timeout: 4000 });
-          else if (!terminal) notify({ title: TITLE, body: "Focus Claude's terminal first.", level: "info", timeout: 4000 });
-          else if (command === "read") cx.spawn((cx) => this.readOnce(cx, terminal));
-          else cx.spawn((cx) => this.toggleFollow(cx, terminal));
+          if (!terminal) notify({ title: TITLE, body: "Focus Claude's terminal first.", level: "info", timeout: 4000 });
+          else cx.spawn((cx) => this.readOnce(cx, terminal));
         }
       }
     });
   }
 
   enabled() {
-    return shared(STATE)?.enabled === true;
+    return shared(STATE)?.on === true;
   }
 
   now(value) {
@@ -233,16 +213,14 @@ export default class ReadAloud extends View {
     if (JSON.stringify(shared(NOW) ?? null) !== JSON.stringify(v)) setShared(NOW, v);
   }
 
-  toggle(cx) {
+  // The palette's switch. The speaker in the tab bar flips the same shared
+  // value itself; render sees either and calls turnedOn or turnedOff.
+  toggle() {
     const on = !this.enabled();
-    setShared(STATE, { ...(shared(STATE) ?? {}), enabled: on });
-    if (!on) {
-      this.pending = {};
-      cx.spawn((cx) => this.silence(cx));
-    }
+    setShared(STATE, { on });
     notify({
       title: on ? "Read aloud is on" : "Read aloud is off",
-      body: on ? "Click the speaker on a Claude pane to have its replies read aloud." : "Turn it back on from the palette: Read aloud: turn on or off.",
+      body: on ? "Claude's replies are read aloud as you look at them." : "Turn it back on with the speaker in the tab bar, or from the palette.",
       level: "info",
       timeout: 4000,
     });
@@ -250,32 +228,34 @@ export default class ReadAloud extends View {
 
   // ── what to read ─────────────────────────────────────────────────────────
 
-  // The header's speaker: follow this pane, or stop following it.
-  async toggleFollow(cx, terminal) {
-    if (follows()[terminal]) {
-      setFollow(terminal, false);
-      delete this.pending[terminal];
-      this.queue = this.queue.filter((q) => q.terminal !== terminal);
-      if (this.current?.terminal === terminal) {
-        await this.stopCurrent(cx);
-        this.pump(cx);
-      }
-      return;
+  // Just turned on: every Claude pane's reply so far counts as heard, except
+  // the focused one's, which is read now (unless Claude is mid-turn there: then
+  // the one it's working on comes next).
+  async turnedOn(cx) {
+    const at = focused()?.terminal;
+    const list = claudes();
+    list.sort((a, b) => (b.address === at) - (a.address === at));
+    for (const { address } of list) {
+      const reply = await loadReply(address).catch(() => null);
+      if (!this.enabled()) return;
+      // A turn that ended meanwhile is being waited for: leave it to that.
+      if (this.fetching.has(address) || address in this.pending) continue;
+      this.seen[address] = reply?.turn ?? null;
+      const agent = agents().find((a) => a.address === address);
+      if (address === at && reply && agent && settled(agent.status)) await this.readNow(cx, address, reply);
     }
-    // A pane read once (from the palette): the click stops it.
-    if (this.current?.terminal === terminal) {
-      await this.stopCurrent(cx);
-      this.pump(cx);
-      return;
-    }
-    setFollow(terminal, true);
-    const agent = agents().find((a) => a.address === terminal);
-    if (agent) this.prev[terminal] = { status: agent.status, since: agent.since };
+  }
+
+  async turnedOff(cx) {
+    this.pending = {};
+    await this.silence(cx);
+  }
+
+  // An agent first seen while it's on (a new one, or after a restart): what it
+  // has said so far counts as heard.
+  async mark(terminal) {
     const reply = await loadReply(terminal).catch(() => null);
-    this.seen[terminal] = reply?.turn ?? null;
-    // Mid-turn, the last reply is old news: the one being worked on comes next.
-    if (agent && !settled(agent.status)) return;
-    if (reply) await this.readNow(cx, terminal, reply);
+    if (!(terminal in this.seen) && !this.fetching.has(terminal)) this.seen[terminal] = reply?.turn ?? null;
   }
 
   async readOnce(cx, terminal) {
@@ -292,7 +272,7 @@ export default class ReadAloud extends View {
     this.speak(cx, terminal, reply);
   }
 
-  // A followed pane's new reply: after whatever is being read.
+  // A pane's new reply: after whatever is being read.
   enqueue(cx, terminal, reply) {
     this.queue = this.queue.filter((q) => q.terminal !== terminal);
     this.queue.push({ terminal, reply });
@@ -300,19 +280,18 @@ export default class ReadAloud extends View {
   }
 
   pump(cx) {
-    if (this.current || this.closed || !this.enabled()) return;
+    if (this.current || this.closed) return;
     const next = this.queue.shift();
     if (next) this.speak(cx, next.terminal, next.reply);
   }
 
-  // After each render: did a followed agent finish a turn?
+  // After each render: did a Claude agent finish a turn?
   watch(cx) {
     const on = this.enabled();
-    const follow = follows();
-    for (const a of agents()) {
-      if (!follow[a.address]) continue;
+    for (const a of claudes()) {
       const prev = this.prev[a.address];
       this.prev[a.address] = { status: a.status, since: a.since };
+      if (!prev && on && !(a.address in this.seen)) cx.spawn(() => this.mark(a.address));
       // While it's off, only keep up, so turning it on doesn't read a turn from then.
       if (!on || !prev || !settled(a.status)) continue;
       // Working → idle or done is a turn's end. So is a new `since` while settled:
@@ -331,7 +310,7 @@ export default class ReadAloud extends View {
     this.fetching.add(terminal);
     try {
       for (let i = 0; i < 12; i++) {
-        if (!follows()[terminal] || !this.enabled()) return;
+        if (!this.enabled()) return;
         const reply = await loadReply(terminal).catch(() => null);
         if (reply?.turn && reply.turn !== this.seen[terminal]) {
           this.seen[terminal] = reply.turn;
@@ -347,12 +326,12 @@ export default class ReadAloud extends View {
   }
 
   // New replies whose pane you're looking at (its agent idle, not done) go to
-  // the queue. Ones still unlooked at wait. A pane no longer followed, whose
-  // agent is gone, or that started another turn first drops its reply.
+  // the queue. Ones still unlooked at wait. A pane whose agent is gone, or that
+  // started another turn first, drops its reply.
   deliver(cx) {
     for (const terminal of Object.keys(this.pending)) {
       const agent = agents().find((a) => a.address === terminal);
-      if (!follows()[terminal] || !agent || !settled(agent.status)) delete this.pending[terminal];
+      if (!agent || !settled(agent.status)) delete this.pending[terminal];
       else if (agent.status === "idle") {
         const reply = this.pending[terminal];
         delete this.pending[terminal];
@@ -361,18 +340,17 @@ export default class ReadAloud extends View {
     }
   }
 
-  // Forget followed terminals of this computer that have ended. (Another
-  // machine's are kept: it may just be out of reach.)
+  // Forget terminals of this computer that have ended. (Another machine's are
+  // kept: it may just be out of reach.)
   prune() {
     this.pruned = Date.now();
     if (machines().find((m) => m.name == null)?.layout !== "ready") return;
     const live = new Set(terminals().map((t) => t.address));
-    const follow = follows();
-    const gone = Object.keys(follow).filter((t) => !split(t).machine && !live.has(t));
-    if (!gone.length || !live.size) return;
-    const next = { ...follow };
-    for (const t of gone) { delete next[t]; delete this.seen[t]; delete this.prev[t]; delete this.pending[t]; }
-    setShared(FOLLOW, next);
+    if (!live.size) return;
+    for (const t of Object.keys({ ...this.seen, ...this.prev })) {
+      if (split(t).machine || live.has(t)) continue;
+      delete this.seen[t]; delete this.prev[t]; delete this.pending[t];
+    }
   }
 
   // ── reading ──────────────────────────────────────────────────────────────
@@ -605,16 +583,15 @@ export default class ReadAloud extends View {
     }
   }
 
-  // A skip button (for its terminal) or "Read aloud: skip this reply" (null:
-  // whatever is being read): stop this reading, and go on to the next waiting
-  // one. Following stays as it is.
-  async skip(cx, terminal) {
-    if (!this.current || (terminal && this.current.terminal !== terminal)) return;
+  // The skip button or "Read aloud: skip this reply": stop this reading, and go
+  // on to the next waiting one. It stays on.
+  async skip(cx) {
+    if (!this.current) return;
     await this.stopCurrent(cx);
     this.pump(cx);
   }
 
-  // "Read aloud: stop", or turning it off: quiet now. Following stays as it is.
+  // "Read aloud: stop", or turning it off: quiet now.
   async silence(cx) {
     this.queue = [];
     await this.stopCurrent(cx);
@@ -630,16 +607,16 @@ export default class ReadAloud extends View {
 
   render(cx) {
     if (checking()) return div();
-    const ask = shared(ASK);
-    const asked = ask?.at && ask.at !== this.askSeen && typeof ask.terminal === "string" ? ask.terminal : null;
-    if (asked) this.askSeen = ask.at;
+    const on = this.enabled();
+    const turned = on !== this.was;
+    this.was = on;
     const skip = shared(SKIP);
-    const skipped = skip?.at && skip.at !== this.skipSeen && typeof skip.terminal === "string" ? skip.terminal : null;
+    const skipped = Boolean(skip?.at) && skip.at !== this.skipSeen;
     if (skipped) this.skipSeen = skip.at;
     // React once this render is over.
     cx.timer.after(0, (cx) => {
-      if (skipped) cx.spawn((cx) => this.skip(cx, skipped));
-      if (asked && this.enabled()) cx.spawn((cx) => this.toggleFollow(cx, asked));
+      if (skipped) cx.spawn((cx) => this.skip(cx));
+      if (turned) cx.spawn((cx) => (on ? this.turnedOn(cx) : this.turnedOff(cx)));
       this.watch(cx);
     });
     return div();

@@ -1,6 +1,6 @@
 # read-aloud
 
-The Claude Code half of Herdr's [read-aloud](../../read-aloud/) plugin. At the end of each answered turn it saves Claude's final reply where the Herdr mod looks for it, so the speaker button on the pane can read it out.
+The Claude Code half of Herdr's [read-aloud](../../read-aloud/) plugin. At the end of each answered turn it saves Claude's final reply where the Herdr mod looks for it, so the speaker button in the tab bar can have it read out.
 
 It writes `<Herdr's app folder>/read-aloud/replies/<terminal>.json`:
 
