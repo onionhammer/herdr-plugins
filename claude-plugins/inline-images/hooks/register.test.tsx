@@ -154,3 +154,117 @@ test('a folded group of reads draws its pictures, sharing one budget', async $ =
   expect([sources[1]!.width, sources[1]!.height]).toEqual([16, 8])
   await ui.unmount()
 })
+
+const VIEWER = {
+  plugin: 'inline-images',
+  component: 'Pane',
+  requestId: 'inline-images-viewer',
+  props: {
+    title: 'Image',
+    isFocused: true,
+    bodyColumns: 120,
+    placement: 'full',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+type Cells = { columns: number; rows: number }
+const cellsOf = (el: unknown) => (el as { props: Cells }).props
+
+test('a click on a picture opens it larger, and a click there closes it', async ($, on) => {
+  const opened: { id: string; placement?: string; closeOnEscape?: boolean }[] = []
+  const closed: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e)
+    return { value: { isPlaced: true } }
+  })
+  on('ui.close', (_, e) => {
+    closed.push(e.id)
+    return { value: undefined }
+  })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    opened.length = 0
+    closed.length = 0
+    const ui = await $.ui.mount({ ...toolUse(readImage(JPEG, 'image/jpeg')), surface })
+    const inline = cellsOf(await ui.find({ type: 'Image' }))
+
+    await ui.press({ key: 'view-toolu_1-0' })
+    expect(opened.map(o => [o.id, o.placement, o.closeOnEscape])).toEqual([['inline-images-viewer', 'full', true]])
+
+    const viewer = await $.ui.mount({ ...VIEWER, surface })
+    const image = await viewer.find({ type: 'Image' })
+    expect([sourceOf(image).width, sourceOf(image).height]).toEqual([16, 8])
+    expect(cellsOf(image).columns).toBeGreaterThan(inline.columns)
+    expect(cellsOf(image).rows).toBeGreaterThan(inline.rows)
+
+    await viewer.press({ key: 'close' })
+    expect(closed).toEqual(['inline-images-viewer'])
+    await viewer.unmount()
+    await ui.unmount()
+  }
+})
+
+test('the viewer fits a large picture inside the window', async ($, on) => {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  // A 2000x500 PNG: only its header is read.
+  const head = new Uint8Array(33)
+  head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  head.set([0, 0, 2000 >> 8, 2000 & 255, 0, 0, 500 >> 8, 500 & 255], 16)
+  const wide = btoa(String.fromCharCode(...head))
+
+  const ui = await $.ui.mount({ ...toolUse(readImage(wide, 'image/png')), surface: 'terminal' })
+  await ui.press({ key: 'view-toolu_1-0' })
+
+  const viewer = await $.ui.mount({ ...VIEWER, surface: 'terminal' })
+  const cells = cellsOf(await viewer.find({ type: 'Image' }))
+  expect(cells).toMatchObject({ columns: 119, rows: 15 })
+  await viewer.unmount()
+  await ui.unmount()
+})
+
+test("the desktop app's right-click menu on a row with a picture offers the larger view", async ($, on) => {
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  const menu = (requestId: string) =>
+    ({
+      plugin: 'inline-images',
+      surface: 'desktop',
+      component: 'ContextMenu',
+      props: { row: { component: 'ToolUse', requestId } },
+    }) as const
+
+  const row = await $.ui.mount({ ...toolUse(readImage(PNG, 'image/png')), surface: 'desktop' })
+
+  const other = await $.ui.mount(menu('toolu_other'))
+  expect(await other.find({ type: 'Button' })).toBeUndefined()
+  await other.unmount()
+
+  const ui = await $.ui.mount(menu('toolu_1'))
+  await ui.press({ key: 'menu-view-0' })
+  expect(opened).toEqual(['inline-images-viewer'])
+  await ui.unmount()
+  await row.unmount()
+})
+
+test('/view-image opens the newest picture', async ($, on) => {
+  const opened: string[] = []
+  on('command.register', () => ({ value: { command: 'view-image' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const row = await $.ui.mount({ ...toolUse(readImage(PNG, 'image/png')), surface: 'terminal' })
+  const ran = await $.command.run({ command: 'view-image', args: '' } as Parameters<typeof $.command.run>[0])
+  expect(ran.text).toMatch(/^Showing \[image 8x4 png\]/)
+  expect(opened).toEqual(['inline-images-viewer'])
+  await row.unmount()
+})

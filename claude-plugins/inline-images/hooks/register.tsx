@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import { decodeGif, decodeJpeg, fitPixels, fromBase64, shrink, sniff, toBase64 } from './decode'
 import type { Format, Rgba } from './decode'
@@ -24,7 +24,25 @@ type Prepared =
   | { kind: 'png'; png: string; width: number; height: number }
   | { kind: 'rgba'; img: Rgba }
 type Source = { png: string } | { rgba: string; width: number; height: number }
-type Picture = { source: Source; columns: number; rows: number; alt: string }
+type Picture = {
+  source: Source
+  columns: number
+  rows: number
+  alt: string
+  // The image as the tool gave it, and its size in pixels once decoded.
+  data: string
+  width: number
+  height: number
+}
+
+// The pane a clicked picture opens in, over the whole window.
+const VIEWER = 'inline-images-viewer'
+// The command that opens the newest picture there, for the keyboard.
+const COMMAND = 'view-image'
+// Rows whose pictures are remembered, for the right-click menu and the command.
+const ROWS_KEPT = 32
+// The viewer draws a picture at up to this many times its inline size.
+const VIEWER_ZOOM = 4
 
 const byteLength = (b64: string) => Math.floor((b64.length * 3) / 4)
 const isPng = (b64: string) => b64.startsWith('iVBORw0KGgo')
@@ -83,6 +101,19 @@ function fitCells(width: number, height: number, viewportColumns: number | undef
     columns = Math.max(1, Math.round((rows * CELL_ASPECT * width) / height))
   }
   return { columns: Math.min(255, columns), rows: Math.min(255, rows) }
+}
+
+// The viewer's box: as large as the pane's body allows, in the picture's shape.
+function fitViewer(width: number, height: number, bodyColumns: number, bodyRows: number) {
+  const maxCols = Math.max(4, Math.min(255, bodyColumns, Math.ceil((width * VIEWER_ZOOM) / PX_PER_COL)))
+  const maxRows = Math.max(1, Math.min(255, bodyRows))
+  let columns = maxCols
+  let rows = Math.max(1, Math.round((columns * height) / width / CELL_ASPECT))
+  if (rows > maxRows) {
+    rows = maxRows
+    columns = Math.max(1, Math.min(maxCols, Math.round((rows * CELL_ASPECT * width) / height)))
+  }
+  return { columns, rows }
 }
 
 // A small LRU of promises, so a row drawn again (a scroll, a resize) decodes
@@ -233,7 +264,7 @@ async function pictures(
       const bytes = byteLength(prepared.png)
       if (bytes > budget) continue
       budget -= bytes
-      out.push({ source: { png: prepared.png }, ...cells, alt })
+      out.push({ source: { png: prepared.png }, ...cells, alt, data: found.data, width: natural.width, height: natural.height })
       continue
     }
 
@@ -246,14 +277,98 @@ async function pictures(
     })
     if (!drawn || drawn.width * drawn.height * 4 > budget) continue
     budget -= drawn.width * drawn.height * 4
-    out.push({ source: drawn, ...cells, alt })
+    out.push({ source: drawn, ...cells, alt, data: found.data, width: natural.width, height: natural.height })
   }
   return out
 }
 
 const drawsPictures = (surface: string) => surface === 'terminal' || surface === 'desktop'
 
+// Module state: a reload starts it empty, and closes the viewer.
+let viewed: { data: string; alt: string } | undefined
+// The pictures each row drew, the newest row last.
+const drawnRows = new Map<string, Picture[]>()
+
+function noteDrawn(requestId: string, pics: Picture[]) {
+  // A row seen before keeps its place: a scroll draws old rows again.
+  drawnRows.set(requestId, pics)
+  while (drawnRows.size > ROWS_KEPT) drawnRows.delete(drawnRows.keys().next().value as string)
+}
+
+// Opens a picture by itself in the viewer.
+async function view($: EngineInterface, pic: { data: string; alt: string }) {
+  viewed = { data: pic.data, alt: pic.alt }
+  $.ui.invalidate('ui.render')
+  const opened = await $.ui.open({
+    id: VIEWER,
+    title: 'Image',
+    placement: 'full',
+    focus: true,
+    closeOnEscape: true,
+  })
+  if (!opened.isPlaced) $.ui.toast(`Can't show the image larger: ${opened.reason}`)
+  return opened.isPlaced
+}
+
+// A row with its pictures under it, each one a card that a click opens.
+function withPictures(
+  $: EngineInterface,
+  e: Parameters<EngineInterface['ui']['resolve']>[0] & { requestId: string },
+  row: RenderChildren,
+  pics: Picture[],
+) {
+  const { Box, Button, Image } = $.ui.resolve(e)
+  noteDrawn(e.requestId, pics)
+  return (
+    <Box flexDirection="column">
+      {row}
+      {/* A card keeps one column at its left for the pointer's bar. */}
+      <Box flexDirection="column" paddingLeft={4}>
+        {pics.map((p, i) => (
+          <Button key={`view-${e.requestId}-${i}`} plain label={`${p.alt}, click to enlarge`} onPress={() => view($, p)}>
+            <Image source={p.source} columns={p.columns} rows={p.rows} alt={p.alt} />
+          </Button>
+        ))}
+      </Box>
+    </Box>
+  )
+}
+
 export const register: Register = on => {
+  // A viewer left open by the code before a reload has lost its picture.
+  on('session.start', async ($, e, next) => {
+    await $.ui.close({ id: VIEWER }).catch(() => undefined)
+    await $.command.register({
+      name: COMMAND,
+      description: 'Show the newest image in the transcript larger',
+    })
+    return next(e)
+  })
+
+  // The keyboard's way in: the newest row's first picture.
+  on('command.run', { command: COMMAND }, async $ => {
+    const newest = [...drawnRows.values()].pop()?.[0]
+    if (!newest) return { text: 'No image has been drawn in this session yet.' }
+    return { text: (await view($, newest)) ? `Showing ${newest.alt}.` : 'The image could not be shown.' }
+  })
+
+  // The desktop app's right-click menu, opened on a row that drew pictures.
+  on('ui.render', { component: 'ContextMenu' }, ($, e, next) => {
+    const pics = drawnRows.get(e.props.row?.requestId ?? '')
+    if (!pics || pics.length === 0) return next(e)
+
+    const { Box, Button } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {pics.map((p, i) => (
+          <Button key={`menu-view-${i}`} onPress={() => view($, p)}>
+            {pics.length === 1 ? 'View image larger' : `View image ${i + 1} larger`}
+          </Button>
+        ))}
+      </Box>
+    )
+  })
+
   // A tool call's own row: the pictures under it.
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const { isRunning, isErrored, output } = e.props
@@ -264,19 +379,7 @@ export const register: Register = on => {
 
     const pics = await pictures($, images, e.viewport?.columns)
     const row = await next(e)
-    if (pics.length === 0) return row
-
-    const { Box, Image } = $.ui.resolve(e)
-    return (
-      <Box flexDirection="column">
-        {row}
-        <Box flexDirection="column" paddingLeft={5}>
-          {pics.map(p => (
-            <Image source={p.source} columns={p.columns} rows={p.rows} alt={p.alt} />
-          ))}
-        </Box>
-      </Box>
-    )
+    return pics.length === 0 ? row : withPictures($, e, row, pics)
   })
 
   // A folded run of reads ("Read 3 files"): the pictures under its line. An
@@ -291,17 +394,34 @@ export const register: Register = on => {
 
     const pics = await pictures($, images, e.viewport?.columns)
     const row = await next(e)
-    if (pics.length === 0) return row
+    return pics.length === 0 ? row : withPictures($, e, row, pics)
+  })
 
-    const { Box, Image } = $.ui.resolve(e)
-    return (
-      <Box flexDirection="column">
-        {row}
-        <Box flexDirection="column" paddingLeft={5}>
-          {pics.map(p => (
-            <Image source={p.source} columns={p.columns} rows={p.rows} alt={p.alt} />
-          ))}
+  // The viewer: the chosen picture alone, as large as the window
+  // allows, with the whole byte budget to itself. A click or Esc closes it.
+  on('ui.render', { component: 'Pane', requestId: VIEWER }, async ($, e) => {
+    const { Box, Button, Image, Text } = $.ui.resolve(e)
+    const close = () => $.ui.close({ id: VIEWER })
+    const [pic] = viewed ? await pictures($, [{ data: viewed.data, mime: '' }], undefined) : []
+    if (!viewed || !pic) {
+      return (
+        <Box flexDirection="column">
+          <Text dimColor>This image is no longer here.</Text>
+          <Button key="close" role="dismiss" onPress={close}>
+            Close
+          </Button>
         </Box>
+      )
+    }
+
+    // One column for the card's bar, one row for the line under it.
+    const cells = fitViewer(pic.width, pic.height, e.props.bodyColumns - 1, e.props.scroll.bodyRows - 1)
+    return (
+      <Box flexDirection="column" alignItems="center">
+        <Button key="close" plain role="dismiss" label="Close the image" onPress={close}>
+          <Image source={pic.source} columns={cells.columns} rows={cells.rows} alt={pic.alt} />
+        </Button>
+        <Text dimColor>{pic.alt} · click or Esc to close</Text>
       </Box>
     )
   })
