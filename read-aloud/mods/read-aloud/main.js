@@ -38,6 +38,11 @@
 //   "rewrite": "<model>"  or  { model, url, key, timeout (seconds, 10), body }
 // body is merged into each request; by default it turns off Qwen-style thinking.
 //
+// Brief: with "summarize" true (or a number of words, 40 by default) and a
+// "rewrite" model, a reply longer than that is summed up by the model in a few
+// spoken sentences, and only the summary is read. If that fails, the whole
+// reply is read, by the rules.
+//
 // Playing: Windows' own player (System.Media.SoundPlayer, through
 // powershell.exe), afplay on macOS, pw-play / paplay / aplay / ffplay on Linux.
 // The player writes its process id first, so stopping kills it.
@@ -59,7 +64,7 @@ import {
   terminals, window,
 } from "herdr";
 import * as fs from "fs/promises";
-import { REWRITE, chunks, sections, speakable } from "./speech.js";
+import { REWRITE, briefOf, chunks, sections, speakable, summaryPrompt, wordCount } from "./speech.js";
 
 const STATE = "read-aloud";
 const FOLLOW = "read-aloud.follow";
@@ -68,11 +73,18 @@ const ASK = "read-aloud.ask";
 const SKIP = "read-aloud.skip";
 const TITLE = "Read aloud";
 
-const DEFAULTS = { url: "http://localhost:8100/v1", key: "", model: "tts", voice: "af_heart", speed: 1, rewrite: null };
+const DEFAULTS = { url: "http://localhost:8100/v1", key: "", model: "tts", voice: "af_heart", speed: 1, rewrite: null, summarize: false };
 
 // Merged into each rewrite request unless config.rewrite.body says otherwise:
 // thinking takes seconds, and a rewrite doesn't need it.
 const THINKING_OFF = { chat_template_kwargs: { enable_thinking: false } };
+
+// A summary's most words, or null for reading the whole reply.
+function summaryWords(config) {
+  const n = config.summarize;
+  if (n === true) return 40;
+  return typeof n === "number" && n >= 5 ? Math.round(n) : null;
+}
 
 // The rewriting model's settings, or null when there isn't one.
 function rewriter(config) {
@@ -101,6 +113,7 @@ exit 127`;
 
 // A message for the person, as it is.
 class Problem extends Error {}
+const reason = (e) => (e instanceof Problem ? e.message : String(e?.message ?? e));
 
 const NO_REPLY = "No reply saved for this terminal yet. Claude Code saves its last reply once the read-aloud Claude Code plugin is loaded (claude-plugins/read-aloud).";
 const quotePs = (s) => `'${s.replace(/'/g, "''")}'`;
@@ -175,7 +188,7 @@ export default class ReadAloud extends View {
     this.pruned = Date.now(); // the last time follows of gone terminals were dropped
     this.askSeen = shared(ASK)?.at ?? 0; // an ask from before this start is history
     this.skipSeen = shared(SKIP)?.at ?? 0; // and so is a skip
-    this.rewriteWarned = null; // the last rewrite failure told about, so it's said once
+    this.told = null; // the last model trouble told about, so it's said once
     if (checking()) return;
     if (shared(STATE) == null) setShared(STATE, { enabled: true });
     if (shared(NOW)) setShared(NOW, null);
@@ -377,8 +390,16 @@ export default class ReadAloud extends View {
       // Each section's words, worked out one after another (the model takes one
       // request at a time well), starting now, ahead of the voice.
       const how = { rewriter: rewriter(config) };
+      let parts = sections(reply.text);
+      // Brief: a long reply's summary instead, when it can be had.
+      const words = summaryWords(config);
+      if (words && wordCount(speakable(reply.text)) > words) {
+        const summary = await this.summaryOf(how, reply.text, words, `${tag}-s`);
+        if (!live()) return;
+        if (summary) parts = [{ markdown: summary, rewrite: false }];
+      }
       let chain = Promise.resolve();
-      const texts = sections(reply.text).map((section, i) => {
+      const texts = parts.map((section, i) => {
         const p = chain.then(() => (live() ? this.wordsFor(section, how, `${tag}-r${i}`) : ""));
         chain = p.catch(() => {}); // also keeps a section no one waits for any more from going unheard
         return p;
@@ -434,36 +455,67 @@ export default class ReadAloud extends View {
         return speakable(await this.rewrite(how.rewriter, section.markdown, name));
       } catch (e) {
         how.rewriter = null;
-        const why = e instanceof Problem ? e.message : String(e?.message ?? e);
-        if (why !== this.rewriteWarned) {
-          this.rewriteWarned = why;
-          notify({ title: TITLE, body: `Reading the reply as written, without rewriting it for listening: ${why}`, level: "info", timeout: 8000 });
-        }
+        this.tell(`Reading the reply as written, without rewriting it for listening: ${reason(e)}`);
       }
     }
     return speakable(section.markdown);
   }
 
-  // A section of Markdown, rewritten for listening by the chat model. It can
-  // outlast a stopped reading, so it removes its own files.
+  // The reply summed up by the model in at most `words` words, or null (said
+  // why) when there's no model or it fails; then the model isn't asked again in
+  // this reading.
+  async summaryOf(how, markdown, words, name) {
+    if (!how.rewriter) {
+      this.tell(`Reading the whole reply: summaries need a chat model. Set "rewrite" in ${home("config.json")}.`);
+      return null;
+    }
+    try {
+      const text = await this.chat(how.rewriter, summaryPrompt(words), briefOf(markdown), 60 + words * 3, name);
+      // Well past what was asked for: it did something other than sum up.
+      if (wordCount(text) > words * 2 + 20) throw new Problem(`${how.rewriter.model}'s summary came back far longer than ${words} words.`);
+      return text;
+    } catch (e) {
+      how.rewriter = null;
+      this.tell(`Reading the whole reply, as written: couldn't sum it up: ${reason(e)}`);
+      return null;
+    }
+  }
+
+  // Says what went wrong with the model, once for each different thing.
+  tell(message) {
+    if (message === this.told) return;
+    this.told = message;
+    notify({ title: TITLE, body: message, level: "info", timeout: 8000 });
+  }
+
+  // A section of Markdown, rewritten for listening by the chat model.
   async rewrite(rw, markdown, name) {
+    const text = await this.chat(rw, REWRITE, markdown, Math.min(4000, 200 + Math.ceil(markdown.length / 2)), name);
+    // Far longer than what it was given: it did something other than rewrite.
+    if (text.length > markdown.length * 2 + 400) throw new Problem(`${rw.model}'s rewrite came back far longer than the reply.`);
+    return text;
+  }
+
+  // One answer from the chat model. It can outlast a stopped reading, so it
+  // removes its own files.
+  async chat(rw, system, user, maxTokens, name) {
     const req = home("audio", `${name}.json`);
     const out = home("audio", `${name}.out`);
     try {
-      return await this.ask(rw, markdown, req, out);
+      return await this.ask(rw, system, user, maxTokens, req, out);
     } finally {
       await fs.unlink(req).catch(() => {});
       await fs.unlink(out).catch(() => {});
     }
   }
 
-  async ask(rw, markdown, req, out) {
+  async ask(rw, system, user, maxTokens, req, out) {
     await fs.writeFile(req, JSON.stringify({
       temperature: 0.2,
-      max_tokens: Math.min(4000, 200 + Math.ceil(markdown.length / 2)),
+      max_tokens: maxTokens,
       ...rw.body,
       model: rw.model,
-      messages: [{ role: "system", content: REWRITE }, { role: "user", content: markdown }],
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
     }));
     const url = `${rw.url.replace(/\/+$/, "")}/chat/completions`;
     const args = ["-sS", "--fail-with-body", "--max-time", String(rw.timeout), "-o", out,
@@ -485,8 +537,6 @@ export default class ReadAloud extends View {
     }
     const text = String(answer?.choices?.[0]?.message?.content ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
     if (!text) throw new Problem(`${rw.model} answered with no text.`);
-    // Far longer than what it was given: it did something other than rewrite.
-    if (text.length > markdown.length * 2 + 400) throw new Problem(`${rw.model}'s rewrite came back far longer than the reply.`);
     return text;
   }
 
