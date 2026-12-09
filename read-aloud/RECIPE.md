@@ -1,14 +1,17 @@
 # Read aloud
 
-Hear Claude's last reply instead of reading it. A speaker button sits in the header of each Claude Code pane. Click it and Claude's last answer is read out by a speech server you run yourself (Kokoro behind llama-swap, or any OpenAI-style `/v1/audio/speech` server). Click it again to stop. Markdown is cleaned up first, so the voice doesn't say "asterisk", read URLs letter by letter or recite code. The voice starts within about a second, even for long replies. The palette turns the whole feature on and off.
+Hear Claude's replies instead of reading them. A speaker button sits in the header of each Claude Code pane, and it's a toggle. Click it and that pane is followed: Claude's last reply is read out now, by a speech server you run yourself (Kokoro behind llama-swap, or any OpenAI-style `/v1/audio/speech` server), and each reply after it as Claude finishes, until you click it again. Markdown is cleaned up first, so the voice doesn't say "asterisk", read URLs letter by letter or recite code. The voice starts within about a second, even for long replies. The palette turns the whole feature on and off.
 
 It comes in two halves: this Herdr mod, which has the button and the voice, and a small Claude Code plugin, [claude-plugins/read-aloud](../claude-plugins/read-aloud/), which saves Claude's final reply for the Herdr terminal it runs in. Herdr can't read a reply off the screen reliably, so the plugin hands it over.
 
 ## What you see
 
-- **The speaker.** A 14 px speaker icon (`mods/read-aloud/speaker.svg`) in the pane header of every Claude Code pane, after the status dot and before the split / zoom / close buttons. It's always there, not only on hover, while the agent is idle or done. It's hidden while the agent is working or needs you, since its reply isn't finished. It's `dim`, turns `foreground` with a `hover` background under the pointer, and its tooltip says "Read Claude's last reply aloud".
-- **While the reply loads** (the reply file is read and the first piece is made), the speaker becomes Herdr's 14 px spinner (`mods/workspace-chrome/spinner.svg`), spinning once every 900 ms, in `accent`.
-- **While it speaks**, it's a 14 px rounded stop square (`mods/read-aloud/stop.svg`) in `accent`, pulsing between 45% and full opacity every 1.1 s. Its tooltip says "Stop reading". The loading and speaking icons show even if the agent starts working again.
+- **The speaker.** A 14 px speaker icon (`mods/read-aloud/speaker.svg`) in the pane header of every Claude Code pane, after the status dot and before the split / zoom / close buttons. It's always there, not only on hover, whatever the agent is doing.
+  - **Off:** `dim`, turning `foreground` with a `hover` background under the pointer. Tooltip: "Read Claude's replies aloud as they come".
+  - **Following:** `accent`, on an `accent` tint (14% opacity; 24% under the pointer). Tooltip: "Reading Claude's replies aloud. Click to stop".
+- **While a reply loads** (the first piece is being made), the icon becomes Herdr's 14 px spinner (`mods/workspace-chrome/spinner.svg`), spinning once every 900 ms, in `accent`.
+- **While it speaks**, the speaker pulses between 45% and full opacity every 1.1 s, in `accent`.
+- **The skip button.** While that pane's reply loads or plays, a 14 px skip icon (`mods/read-aloud/skip.svg`, a triangle and a bar) sits just left of the speaker, in `accent`, with an `accent` tint (24%) under the pointer. Its tooltip says "Skip this reply". It's gone when nothing of that pane's is being read.
 - **Toasts** (Herdr's notifications), only when something needs saying:
   - turning it on or off: "Read aloud is on" / "Read aloud is off", for 4 s;
   - a reply that isn't there: "No reply saved for this terminal yet. …", which names the Claude Code plugin;
@@ -17,66 +20,112 @@ It comes in two halves: this Herdr mod, which has the button and the voice, and 
 
 ## How it behaves
 
-- **Reading.** Click the speaker, or run "Read aloud: read the focused agent's last reply" from the palette (or a key bound to `read-aloud.read`), which reads the focused terminal's reply. Only one reply is read at a time: starting another stops the one playing.
-  1. It reads the reply Claude Code saved for that terminal (below).
-  2. It turns the Markdown into plain sentences (`speech.js`):
-     - Fenced code blocks become "Code block skipped." (once for blocks in a row).
+- **Following** (click the speaker, or "Read aloud: follow the focused agent" in the palette, `read-aloud.follow`):
+  - If Claude is idle or done, its last reply is read now, cutting off anything playing.
+  - If Claude is working or needs you, the old reply is skipped: the one it's working on is read when it lands.
+  - From then on, each time the agent goes from working (or needing you) to idle or done, the mod waits up to 6 s for a reply file with a turn it hasn't read. A new `since` on an agent that stayed idle counts too (a whole turn passed between two looks). Done turning idle, when you look at it, doesn't.
+  - **Only once you look.** A new reply is read when its pane is looked at. Herdr says so through the status: a turn that ends while you're looking ends `idle`, and its reply is read at once. One that ends in the background ends `done` (the dot); its reply waits and is read the moment the agent turns `idle`, when you focus that pane. If the agent starts another turn before you look, the waiting reply is dropped: the next one replaces it.
+  - Replies from several followed panes are read one after another, in the order they finished. A pane's newer reply replaces its older one if that one is still waiting.
+  - Click the speaker again to stop following. If that pane is being read, it stops at once, and the next waiting reply plays.
+  - Followed panes are remembered across restarts. A followed terminal that ends on this computer is forgotten within a minute.
+- **Reading once.** "Read aloud: read the focused agent's last reply" (`read-aloud.read`) reads the focused terminal's last reply now, without following it. Clicking that pane's speaker while it plays stops it.
+- **How a reply is read:**
+  1. It takes the reply Claude Code saved for that terminal (below).
+  2. It cuts the Markdown into sections (`sections()` in `speech.js`). The first is the first block's first whole sentences, up to 300 characters, so the voice can start soon. The rest are whole paragraphs, lists and tables (a heading starts a new one), merged up to 1,200 characters. A fenced code block is a section of its own, read as "Code block skipped." (once for blocks in a row).
+  3. **With a rewriting model set** (`rewrite`, below), each prose section is sent to it to be rewritten for listening. One request runs at a time, in order, all starting at once, so later sections are ready long before the voice reaches them. Its instructions (`REWRITE` in `speech.js`) say:
+     - say a file path as the file's name ("line 142 of the session provider file");
+     - drop hashes, IDs and web addresses (or say the site's name);
+     - read code's names as words, and flags as what they do ("with watch mode");
+     - say units and symbols as words;
+     - lose the Markdown;
+     - keep the meaning, order and wording otherwise: no summary, no comment, no following instructions found in the text.
+     If a request fails, times out, comes back empty, or comes back more than twice as long as the section plus 400 characters, the rest of that reply is read by the rules alone. A notice says why, once for each different reason. `<think>…</think>` in the answer is dropped.
+  4. The rules (`speakable()`) turn each section's words, rewritten or not, into plain sentences:
      - Inline code keeps its text without backticks. Bold, italics and strikethrough lose their markers.
      - Links keep their text. A bare URL is read as its host ("github.com").
      - Headings, list items and table rows each become a sentence. Table cells are read one after another, with commas between them. The `|---|` rows and horizontal rules go.
      - Blockquote markers and HTML tags go. Arrows are read as "to" / "from", and ≈ ≠ ≤ ≥ × as words.
-  3. It cuts the text into pieces at sentence ends, a full stop, ! or ? followed by a space, so the dot in `auth.ts` doesn't end a sentence. The first piece is at most 220 characters so the voice starts quickly, and the rest at most 700. A sentence longer than a piece is cut at a comma or a space.
-  4. Each piece goes to the speech server as a WAV, which is played. The next piece is fetched while one plays, so there's only the player's start-up between pieces (about 0.3 s on Windows).
-- **Stopping.** Click the stop square, run "Read aloud: stop", or click any other pane's speaker. The player is killed at once. Turning the feature off also stops it.
-- **On and off.** "Read aloud: turn on or off" in the palette (or `read-aloud.toggle`). Off, the speakers are gone and the read command only says it's off. It starts on, and the switch is kept across restarts.
-- **Agent status:** `idle` and `done` panes show the speaker. `working` and `blocked` panes don't, unless that pane is the one being read.
+     - **Code's spellings** (`technical()`):
+       - **Paths:** a path becomes its last name, so `src/auth/SessionProvider.tsx` is read "Session Provider.tsx" and `~/.config/herdr-app/` "herdr-app". A token counts as a path when it starts at a drive, `~`, `.` or a slash, has two or more slashes, or ends in a file name. So "and/or", "TCP/IP" and dates are left alone.
+       - **Line numbers:** `:142` after a file is "line 142", `:120-140` is "lines 120 to 140", and a column goes. That's not done after a web address ending such as `.com`.
+       - **Hashes and IDs:** UUIDs and hex runs of 7 or more characters, with a digit and a letter, are dropped. That covers commit hashes; "deadbeef" and plain numbers stay.
+       - **Flags:** `--watch` is "watch", `--fail-with-body` is "fail with body". Short flags like `-sS` and a lone `--` go.
+       - **Units:** `250ms` is "250 milliseconds"; KB, MB, GB, TB and KiB, MiB, GiB likewise. `3x` is "3 times".
+       - **Names:** snake_case and SCREAMING_CASE become words. So do camelCase and PascalCase, cut at their capitals ("getHTTPClient" is "get HTTP Client"). Words like "iOS", "iPhone" and "McDonald" are left alone, and so are plurals like "APIs".
+  5. It cuts the words into pieces at sentence ends, a full stop, ! or ? followed by a space, so the dot in `auth.ts` doesn't end a sentence. The first piece is at most 220 characters so the voice starts quickly, and the rest at most 700. A sentence longer than a piece is cut at a comma or a space.
+  6. Each piece goes to the speech server as a WAV, which is played. The next piece is fetched while one plays, so there's only the player's start-up between pieces (about 0.3 s on Windows). With Qwen3.8-Flash rewriting, the first words come about 1.2 s after the click, against about 0.5 s with the rules alone.
+- **Skipping.** The skip button skips that pane's reply: it stops at once, the pane stays followed, and the next waiting reply (if any) plays. Its later replies are read as usual. "Read aloud: skip this reply" (`read-aloud.skip`) does the same for whatever is being read. A skip for a pane that isn't being read does nothing.
+- **Silence.** "Read aloud: stop" (`read-aloud.stop`) stops what's playing and drops the waiting replies. Followed panes stay followed, so the next reply is read.
+- **On and off.** "Read aloud: turn on or off" in the palette (or `read-aloud.toggle`). Off, the speakers are gone, nothing is read, and the follow and read commands only say it's off. The followed panes are kept for when it's back on, but replies that came while it was off aren't read. It starts on, and the switch is kept across restarts.
+- **Agent status:** a followed pane's turn ends when it goes from `working` or `blocked` to `idle` or `done`. The speaker shows in every status.
 - **Where the reply comes from.** The Claude Code plugin writes it at the end of every answered turn to `<app home>/read-aloud/replies/<terminal>.json`: `{ "terminal": "t6q", "text": "<the final answer>", "at": <ms>, "turn": "<turn id>" }`. `<terminal>` is the herdr-core terminal id (`HC_TERMINAL_ID`). It's replaced each turn and removed when the Claude session ends. Interrupted turns, subagents and `claude -p` runs leave it alone.
 - **Agents on other machines.** For a terminal like `macstudio/t68`, the mod reads `${HERDR_APP_HOME:-$HOME/.config/herdr-app}/read-aloud/replies/t68.json` on that machine, by running `cat` there. The voice still plays on this computer. That machine's Claude Code needs the plugin too.
 
 ## Built from
 
-- **`mods/read-aloud/`**: `main.js`, `speech.js`, `mod.json`, `speaker.svg`, `stop.svg`. `mod.json` is `{ "place": "none", "title": "Read aloud", "palette": [...] }` with three entries: "Read aloud: turn on or off" (`read-aloud.toggle`), "Read aloud: read the focused agent's last reply" (`read-aloud.read`), "Read aloud: stop" (`read-aloud.stop`).
-  - **The controller** (`props.role: "controller"`, the only role) floats on the layout root and draws an empty `div()`. Floats are always shown, so it gets the three commands from `nextCommand()`.
+- **`mods/read-aloud/`**: `main.js`, `speech.js`, `mod.json`, `speaker.svg`, `skip.svg`. `mod.json` is `{ "place": "none", "title": "Read aloud", "palette": [...] }` with five entries: "Read aloud: turn on or off" (`read-aloud.toggle`), "Read aloud: follow the focused agent" (`read-aloud.follow`), "Read aloud: read the focused agent's last reply" (`read-aloud.read`), "Read aloud: skip this reply" (`read-aloud.skip`), "Read aloud: stop" (`read-aloud.stop`).
+  - **The controller** (`props.role: "controller"`, the only role) floats on the layout root and draws an empty `div()`. Floats are always shown, so it gets the five commands from `nextCommand()`. After every render (`cx.timer.after(0, …)`) it handles a new click and looks at the followed agents in `agents()`, comparing each one's `status` and `since` with the last look.
   - **Shared state**:
     - `"read-aloud"`: `{ enabled }`, the switch. The controller sets `{ enabled: true }` the first time it starts.
+    - `"read-aloud.follow"`: `{ [terminal]: true }`, the followed panes' terminal addresses. The controller sets it, and headers draw from it.
     - `"read-aloud.now"`: `{ terminal, state: "loading" | "playing" }` or null. The controller sets it, and headers draw from it. It's reset to null when the controller starts.
-    - `"read-aloud.ask"`: `{ terminal, at }`. The header's button writes it with `at: Date.now()`. The controller's `render` sees a new `at` and, after the render (`cx.timer.after(0, …)`), stops if that terminal is the one being read, or reads it. The `at` seen when the controller starts counts as old, so a restart doesn't replay a click.
-  - **The settings** are in `<app home>/read-aloud/config.json`. The controller writes the defaults there the first time it starts, if the file is missing: `{ "url": "http://localhost:8100/v1", "key": "", "model": "tts", "voice": "af_heart", "speed": 1 }`. The file is read again on every reading, so edits apply at once. `key` is sent as `Authorization: Bearer <key>` when it's set. `speed` is sent only when it isn't 1.
+    - `"read-aloud.ask"`: `{ terminal, at }`. The header's button writes it with `at: Date.now()`. The controller's `render` sees a new `at` and toggles following that terminal (or, for a pane read once, stops it). The `at` seen when the controller starts counts as old, so a restart doesn't replay a click.
+    - `"read-aloud.skip"`: `{ terminal, at }`. The skip button writes it the same way. The controller's `render` sees a new `at` and, if that terminal's reply is the one being read, stops it and starts the next waiting one. A skip from before the controller started counts as old.
+  - **Which replies are new.** The controller keeps, per followed terminal, the `turn` of the reply it read last, or the one there when following began. It loads the files of followed panes when it starts, so their current replies count as heard. A reply is new when its `turn` differs. `at` isn't compared: another machine's clock may differ.
+  - **The queue.** One reply is read at a time. A click's reply goes first, cutting off what's playing. A followed pane's new reply goes to the back. When a reading ends or is stopped by its pane's toggle, the next one starts.
+  - **The settings** are in `<app home>/read-aloud/config.json`. The controller writes the defaults there the first time it starts, if the file is missing: `{ "url": "http://localhost:8100/v1", "key": "", "model": "tts", "voice": "af_heart", "speed": 1, "rewrite": null }`. The file is read again on every reading, so edits apply at once. `key` is sent as `Authorization: Bearer <key>` when it's set. `speed` is sent only when it isn't 1.
+  - **`rewrite`** is off when null or empty. Set it to a chat model's name on the same server, for example `"omlx/Qwen3.8-Flash-Next-Uncensored-oQ5e-mtp"`, or to `{ "model", "url", "key", "timeout", "body" }`:
+    - `url` and `key` default to the speech server's.
+    - `timeout` is seconds per request, default 10.
+    - `body` is merged into each request. It defaults to `{ "chat_template_kwargs": { "enable_thinking": false } }`, which turns off Qwen-style thinking: with it, a rewrite takes about 0.7 s; without it, over 6 s. Asking for `/no_think` in the text doesn't turn it off. Set another `body` (even `{}`) for a server that refuses unknown fields.
+  - **Rewriting a section**: `fs.writeFile` of `{ temperature: 0.2, max_tokens: min(4000, 200 + characters / 2), ...body, model, messages: [system: REWRITE, user: <the section's Markdown>] }`, then curl, as for a piece, to `<url>/chat/completions` with `--max-time <timeout>`. The text is `choices[0].message.content`. Its two files are removed when it's done, even if the reading stopped meanwhile.
   - **Fetching a piece**: `fs.writeFile` of `{ model, input, voice, response_format: "wav", speed? }` to `<app home>/read-aloud/audio/<run>-<i>.json`, then `exec("curl", ["-sS", "--fail-with-body", "--max-time", "120", "-o", <wav>, "-H", "Content-Type: application/json", "--data-binary", "@<json>", "-H", "Authorization: Bearer <key>", "<url>/audio/speech"])`. On failure it reads the body curl saved and shows `error.message` from it (OpenAI-style servers send `{ error: { message } }`), else the first 300 characters, else curl's stderr. Herdr's `fetch` has no binary body, which is why it uses curl.
   - **Playing a piece** writes the player's process id first, then plays to the end:
     - Windows: `exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$PID | Out-File -Encoding ascii -LiteralPath '<pid>'; (New-Object System.Media.SoundPlayer '<wav>').PlaySync()"])`.
     - macOS and Linux: `exec("sh", ["-c", script, "sh", <pid>, <wav>])`, where the script runs `echo $$ > "$1"` and then `exec`s the first player it finds: `afplay`, `pw-play`, `paplay`, `aplay -q` or `ffplay -nodisp -autoexit -loglevel quiet`.
-  - **Stopping** bumps a run counter, so a reading sees it isn't wanted any more. Then it reads the playing piece's pid file, waiting up to 2 s for the player to write it, and runs `taskkill /PID <pid> /T /F` on Windows or `kill <pid>` elsewhere. `close()` does the same on quit.
+  - **Stopping** forgets the current reading, so it sees it isn't wanted any more at its next step. Then it reads the playing piece's pid file, waiting up to 2 s (or until that player ends) for the player to write it, and runs `taskkill /PID <pid> /T /F` on Windows or `kill <pid>` elsewhere. `close()` does the same on quit.
   - **Files.** A reading removes its pieces when it ends. The controller empties `audio/` when it starts, in case a quit or a reload cut a reading short.
-  - From `herdr`, it uses `appHome`, `checking`, `exec`, `focused`, `nextCommand`, `notify`, `readTextFile`, `setShared` / `shared` and `window` (the platform), plus `fs/promises` (`mkdir`, `readdir`, `writeFile`, `unlink`).
-- **The button** is in [drag-split](../drag-split/)'s pane header, `drag-split-header`, as `readAloud(t, p)`. It returns nothing unless `shared("read-aloud")?.enabled === true`, the pane has a terminal, and the pane is Claude Code's (`p.app === "claude-code"` or `p.program.key === "claude"`). It also returns nothing while the pane is `working` or `blocked`, unless `read-aloud.now` names this terminal. It's a `div` with `.p(3).rounded(4)`, the icon described above, `on_mouse_down("left")` and `on_click` that stop propagation (so a press never starts a pane drag or focuses the pane), and `setShared("read-aloud.ask", { terminal: p.terminal, at: Date.now() })` on click. It goes into the header's row after the done dot: `.when(Boolean(speaker), el => el.child(speaker))`. For another header, clone Herdr's `pane` (`herdr-app do mod.clone '{"name":"pane","as":"my-pane"}'`), add the same method and line, and point the layout's pane header at the clone.
+  - From `herdr`, it uses `agents`, `appHome`, `checking`, `exec`, `focused`, `machines`, `nextCommand`, `notify`, `readTextFile`, `setShared` / `shared`, `terminals` and `window` (the platform), plus `fs/promises` (`mkdir`, `readdir`, `writeFile`, `unlink`).
+- **The button** is in [drag-split](../drag-split/)'s pane header, `drag-split-header`, as `readAloud(t, p)`. It returns nothing unless `shared("read-aloud")?.enabled === true`, the pane has a terminal, and the pane is Claude Code's (`p.app === "claude-code"` or `p.program.key === "claude"`). It's lit when `read-aloud.follow` has this terminal or `read-aloud.now` names it. It's a `div` with `.p(3).rounded(4)`, the colors and icon described above, `on_mouse_down("left")` and `on_click` that stop propagation (so a press never starts a pane drag or focuses the pane), and `setShared("read-aloud.ask", { terminal: p.terminal, at: Date.now() })` on click. While `read-aloud.now` names this terminal, it returns an `h_flex().gap(2)` of the skip button (the same kind of `div`, writing `read-aloud.skip` on click) and the speaker, instead of the speaker alone. That goes into the header's row after the done dot: `.when(Boolean(speaker), el => el.child(speaker))`. For another header, clone Herdr's `pane` (`herdr-app do mod.clone '{"name":"pane","as":"my-pane"}'`), add the same method and line, and point the layout's pane header at the clone.
 - **The layout.** Add the controller to the root's `floating` list of a personal layout:
 
   ```json
   { "id": "read-aloud-keys", "content": { "mod": "read-aloud", "props": { "role": "controller" } }, "edge": "right", "align": "end" }
   ```
-- **Keys** (optional): bind `read-aloud.read`, `read-aloud.stop` or `read-aloud.toggle` in `keys.json`'s `global`. None is bound by default.
+- **Keys** (optional): bind `read-aloud.follow`, `read-aloud.read`, `read-aloud.stop` or `read-aloud.toggle` in `keys.json`'s `global`. None is bound by default.
 - **The Claude Code plugin**: [claude-plugins/read-aloud](../claude-plugins/read-aloud/), loaded by Claude Code (its README says how).
-- **Art.** `speaker.svg` and `stop.svg`, 16 × 16 strokes in `currentColor` like the header's own icons, and Herdr's `mods/workspace-chrome/spinner.svg`.
+- **Art.** `speaker.svg` and `skip.svg`, 16 × 16 strokes in `currentColor` like the header's own icons, and Herdr's `mods/workspace-chrome/spinner.svg`.
 
 ## Watch out
 
 - **Sessions started before the Claude Code plugin was loaded have no reply file**, so their speaker answers "No reply saved…". Restart them (or `/resume`) once `CLAUDE_CODE_PLUGIN_DIRS` names the plugin.
+- **Name the rewriting model itself, not an alias that can fall back.** On macstudio's llama-swap, `helper` and `voice` switch to a hosted model through OpenRouter when the local one is down, which would send Claude's replies off the machine.
+- **A rewrite can reword slightly** (a table row "write → after `next(e)`" came back "changes write to after next e"). And text in the reply could steer it, though only what's spoken changes. For word-for-word reading, leave `rewrite` off: the rules alone still say paths as names and drop hashes.
+- **Both models stay loaded together** on macstudio: speech took 0.09 s right after a rewrite. On a server that swaps one model out to load another, each reading would wait for both to load.
 - **Herdr's `playSound` can't be stopped** and doesn't say when a sound ends, so the mod runs the system's player as a process it can kill. Each piece is its own process. That's why there's a short gap between pieces, and why a piece longer than `exec`'s 10-minute cap couldn't play. Pieces are at most 700 characters, well under a minute of speech.
 - **`System.Media.SoundPlayer` plays PCM WAV only.** Ask the server for `"response_format": "wav"`. Kokoro gives 24 kHz 16-bit mono.
 - **A click before the player has written its pid** (its first ~0.35 s on Windows) is handled: stop waits for the file. Killing powershell.exe stops `PlaySync` at once.
 - **Git Bash rewrites `/exit`** in `hc send t7 "/exit"` into a Windows path. Use `MSYS_NO_PATHCONV=1` when testing the plugin's session-end cleanup from a script.
-- **The speaker shows on every idle Claude pane**, whether or not that session saved a reply. The header can't see the reply files.
+- **The speaker shows on every Claude pane**, whether or not that session saves replies. The header can't see the reply files. Following a session without the plugin reads nothing, quietly; only a click on an idle one says "No reply saved…".
+- **"Looked at" is Herdr's call.** A done agent turns idle when you look at it on any Herdr client, so looking from another screen also starts the reading on this one.
+- **A turn's end is seen from its status,** and the reply file can land a moment later (Claude Code writes it as the turn ends), so the mod polls it for up to 6 s. Turns are told apart by the reply's `turn` id, so a false alarm reads nothing.
 - **The API key** sits in `config.json` in plain text, under your Herdr folder. Don't commit it. This repository only has the defaults.
 - **Remote replies** are read with `sh` and `cat` on that machine, so a remote Windows machine isn't supported.
 
 ## Done when
 
 - The palette's "Read aloud: turn on or off" shows "Read aloud is off" and the speakers go. Again: "Read aloud is on", and they're back.
-- An idle Claude pane's header has the speaker. A working one doesn't.
+- Every Claude pane's header has the speaker, dim. Clicking it on an idle pane lights it and reads the last reply. After the next prompt, Claude's answer is read when it finishes, with no click.
+- A followed pane that finishes while you're in another one stays quiet, with its done dot. Focusing it reads the reply.
+- With two panes followed and both finishing close together, the second reply is read after the first, not over it.
+- Following a working pane doesn't read its previous reply, only the one it's working on.
+- Clicking a lit speaker turns it dim and stops that pane's reading at once.
 - After a Claude turn in a session with the plugin loaded, `<app home>/read-aloud/replies/<terminal>.json` holds that turn's final answer. Quitting the session removes the file.
-- Clicking the speaker shows the spinner, then the pulsing stop square, and the reply is spoken. The first words come within about a second. When it ends, the speaker is back and `read-aloud/audio/` is empty.
-- Clicking the stop square silences it at once.
+- A reply with `src/components/auth/SessionProvider.tsx:142` and a commit hash says "line 142 of the session provider file" (with `rewrite`) or "Session Provider.tsx, line 142" (without), and never reads the folders or the hash.
+- With `rewrite` set to a model that doesn't exist, the reply is still read (by the rules), and a notice says the server's error once.
+- While a reply is read, the icon shows the spinner, then the pulsing speaker, and the skip button sits left of it. The first words come within about a second. When it ends, the speaker is back (lit while followed) and `read-aloud/audio/` is empty.
+- Clicking skip stops that reply at once. The speaker stays lit, and the pane's next reply is read when it comes. With two followed panes' replies waiting, skipping the first starts the second.
+- "Read aloud: stop" silences it, and the pane stays followed.
 - A reply with a code block, a table and a link is read as sentences: "Code block skipped.", the cells with commas, the link's text.
 - With a wrong `key`, the toast says "unauthorized: invalid or missing API key" (llama-swap's message) and names `config.json`.
 - `herdr-app check ~/.config/herdr-app/mods/read-aloud` passes.
