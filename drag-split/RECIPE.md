@@ -71,6 +71,7 @@ Drag a tab down out of the tab bar onto the panes, and its terminal joins the sh
   - **The start.** The drag starts on whichever comes first: an `on_mouse_move` more than 6 px × zoom from the press, or `on_hover(false)` while pressed. `drag(p, name)` checks the pane can move (a terminal, a tab with two or more panes, not zoomed, no drag already), opens the overlay and sets `drag-split`.
   - Each header button gets `.on_mouse_down("left", (_e, cx) => cx.stop_propagation())`, so a press on it never starts a drag.
   - Extra `herdr` imports: `shared`, `setShared`, `spaces`, `settings`, `openOverlay`.
+  - **The read-aloud speaker** (for the [read-aloud](../read-aloud/) plugin): `readAloud(t, p)` draws a speaker on Claude Code panes while `shared("read-aloud").enabled` is true, after the status dot. Without that plugin it draws nothing. Its `RECIPE.md` has the details.
 - **The layout.** In a personal layout (clone `main` first: `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`), point the tab block's pane header at the new header:
 
   ```json
