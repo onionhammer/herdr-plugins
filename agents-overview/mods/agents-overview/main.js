@@ -285,6 +285,17 @@ function programIcon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// Where the agent runs: this computer, quietly, or another machine as a filled
+// chip, so a remote agent can't be taken for a local one.
+function machineChip(t, machine, quiet) {
+  const chip = h_flex().flex_none().gap(4).items_center().text_size(11)
+    .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(12).flex_none())
+    .child(div().max_w(140).truncate().child(machine ?? "This computer"));
+  return machine
+    ? chip.px(6).h(18).rounded(5).bg(t.accent + "33").border_1().border_color(t.accent).font_semibold().text_color(t.foreground)
+    : chip.text_color(quiet);
+}
+
 const keyCap = (t, k) => div().px(5).rounded(4).border_1().border_color(t.border).text_color(t.muted).child(k);
 
 // ── the mod ───────────────────────────────────────────────────────────────
@@ -611,7 +622,8 @@ export default class AgentsOverview extends View {
     const tab = space?.tabs.find((x) => x.id === a.tab);
     const name = a?.space_name || space?.name || address;
     const detail = a ? (a.pane_name || (tab?.named ? tab.name : clean(a.title)) || a.program?.name || "") : "";
-    const machine = address.includes("/") ? address.split("/")[0] : null;
+    // Another machine's agent has its name in its address (`vps/t7`).
+    const machine = space?.machine ?? (address.includes("/") ? address.split("/")[0] : null);
     const index = tileAddresses().indexOf(address);
     const pic = programIcon(a?.program, 14, t.foreground);
     return h_flex()
@@ -634,9 +646,9 @@ export default class AgentsOverview extends View {
       .when(Boolean(pic), (el) => el.child(pic))
       .when(Boolean(space), (el) => el.child(h_flex().size(14).flex_none().rounded(4).bg(spaceColor(t, space)).items_center().justify_center()
         .text_size(9).font_bold().text_color("#ffffff").child([...(space.name ?? "?")][0]?.toUpperCase() ?? "?")))
-      .child(div().flex_none().max_w(220).truncate().font_medium().text_color(status === "idle" ? t.muted : t.foreground).child(name))
+      .child(div().flex_shrink_1().min_w(40).max_w(220).truncate().font_medium().text_color(status === "idle" ? t.muted : t.foreground).child(name))
+      .child(machineChip(t, machine, quiet))
       .child(div().flex_1().min_w(0).truncate().text_color(quiet).child(detail ? `· ${detail}` : ""))
-      .when(Boolean(machine), (el) => el.child(div().flex_none().text_size(10.5).text_color(quiet).child(machine)))
       .when(Boolean(a?.since), (el) => el.child(div().flex_none().text_size(11).text_color(quiet).child(duration(Date.now() - a.since))))
       .child(badge(t, status));
   }
