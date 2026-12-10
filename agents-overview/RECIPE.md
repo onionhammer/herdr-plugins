@@ -16,13 +16,13 @@ Watch every busy agent at once. A grid button in the agents list's header, next 
 
 ## How it behaves
 
-- **Opening** (Ctrl+A, the button, or the palette's "Agents overview"):
+- **Opening** (Cmd+A, the button, or the palette's "Agents overview"):
   1. It takes the agents that are `working`, `blocked` or `done`, in the agents list's space order. With a space group shown, only those in its spaces.
   2. It writes their tiles into the layout's grid, sized for the grid's last known size.
   3. It shows the overview and gives the bar the keyboard, so typing doesn't go into a hidden pane.
   It notes which space, tab and pane had the keyboard.
 - **Going to an agent.** Click a tile's header or its terminal, or press 1–9. The overview closes, then `space.select {id}` if it's in another space, `tab.select {id}` if it's not the shown tab, and `pane.focus {pane}`.
-- **Going back.** Ctrl+A or the button again, the bar's ×, or Esc (while the bar has the keyboard) shows the panes, and the keyboard goes back to the pane that had it.
+- **Going back.** Cmd+A or the button again, the bar's ×, or Esc (while the bar has the keyboard) shows the panes, and the keyboard goes back to the pane that had it.
 - **Going anywhere else closes it.** If another space, tab or pane gets the keyboard (a space or agent in the sidebar, a tab in the tab bar, Ctrl+Tab, a notification), the overview closes and you see where you went. A click on an agent in the agents list closes it even when that agent's pane already had the keyboard.
 - **Each space group remembers it.** Switching groups with a pill (or Alt+PageUp/PageDown) shows each group as you left it. If the overview was open in Work when you switched to Personal, switching back to Work opens it again, filled afresh with Work's busy agents. A group where it was closed shows its panes. If both groups had it open, it stays open and swaps to the other group's agents, and the bar takes the keyboard back. Going to another group's space some other way (Alt+1…9, a notification) counts as going somewhere: the overview closes, and the group you left forgets it. All counts as a group. The memory is kept across restarts.
 - **Tiles stay put while it's open.** An agent that stops working keeps its tile, highlighted as Done, so a finished agent's last screen stays where you were watching it. Herdr turns `done` into `idle` once an agent is looked at, and a tile counts as a look, so the overview keeps Done itself: an agent it saw working that then stops stays Done until you go to it, it works again, or the overview is opened afresh. An agent that becomes busy gets a tile. A tile goes when its agent does (the tab closes, or the program stops reporting a status). Each change rewrites the grid, and the shape is worked out again. Showing another space group starts over with that group's busy agents.
@@ -112,7 +112,7 @@ Watch every busy agent at once. A grid button in the agents list's header, next 
   ```
 
   In `render`, `const over = overview();`. In the header, wrap the Sort button in `h_flex().flex_none().gap(10).items_center()` and put the grid button before it: `div().id("ag-overview").text_size(11).text_color(over.open ? t.accent : t.dim)`, hovering to `t.accent` or `t.foreground`, `.on_click(() => run("agents-overview.toggle"))`, the tooltip above and `svg("mods/agents-overview/grid.svg").size(14)`, only `.when(Boolean(over), …)`. Call `leaveOverview()` first in each agent row's `on_click` (wide, rail and sub-agent rows).
-- **Keys.** `keys.json`'s `"global": { "ctrl-a": "agents-overview.toggle" }`: Ctrl+A opens the overview, and closes it again. `.open` and `.close` can be bound too.
+- **Keys.** `keys.json`'s `"global": { "cmd-a": "agents-overview.toggle" }`: Cmd+A opens the overview, and closes it again. On macOS Herdr's default keys have `"cmd-a": "terminal.select_all"` in `terminal`, which wins over `global` while a terminal has the keyboard, so take that line out. On Linux and Windows, bind `ctrl-a` instead. `.open` and `.close` can be bound too.
 - **Art.** `grid.svg` (Lucide layout-grid), and Herdr's `mods/workspace-chrome/spinner.svg`, `monitor.svg` and `server.svg`, and `mods/pane/close.svg`.
 
 ## Watch out
@@ -126,7 +126,8 @@ Watch every busy agent at once. A grid button in the agents list's header, next 
 - **Go by pane, not terminal.** `pane.focus {terminal}` prefers a visible layout terminal block showing that address, which would be the tile. Close the overview first and focus the agent's `pane`.
 - **The file is rewritten** with `JSON.stringify(tree, null, 2)`, so hand formatting in that layout file doesn't survive the first open, as with quick-terminal. Tiles stay in the file after it closes (hidden, they don't affect any terminal's size) and are replaced on the next open.
 - **`herdr-app check` can't pass props,** so it only checks the controller. To check another role, check a copy whose default role is that one.
-- **Ctrl+A is taken from terminals.** Shells and editors use it for "start of line" (bash, zsh, PSReadLine's select-all, Emacs keys), and tmux and screen setups use it as their prefix; a global binding wins over the program. Home still goes to the start of the line. Bind another key (`ctrl-shift-a`, say) if you need it.
+- **Cmd+A no longer selects a terminal's text.** On macOS it's Herdr's select-all in terminals, and the overview takes it. Bind `terminal.select_all` to another key in `terminal` (`cmd-shift-a`, say) if you use it.
+- **On Linux and Windows, Ctrl+A is taken from terminals.** Shells and editors use it for "start of line" (bash, zsh, PSReadLine's select-all, Emacs keys), and tmux and screen setups use it as their prefix; a global binding wins over the program. Home still goes to the start of the line. Bind another key (`ctrl-shift-a`, say) if you need it.
 - **One layout.** The overview lives in the layouts you add it to. In a layout without it, the button doesn't show and the command posts a warning toast.
 - **Sub-agents without a pane** don't get tiles, as they're not in `agents()`. Their parent does.
 
