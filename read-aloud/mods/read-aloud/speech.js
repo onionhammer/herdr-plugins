@@ -267,6 +267,16 @@ export function chunks(text, first = 220, size = 700) {
   return pieces;
 }
 
+// The model's instructions: the person's own (config, a string or an array of
+// lines) in place of the standard ones when set, then their addendum after a
+// blank line. "{words}" in either is the summary's word limit.
+export function instructions(custom, standard, addendum, words) {
+  const text = (v) => (Array.isArray(v) ? v.join("\n") : typeof v === "string" ? v : "").trim();
+  const extra = text(addendum);
+  const all = (text(custom) || standard) + (extra ? `\n\n${extra}` : "");
+  return words == null ? all : all.split("{words}").join(String(words));
+}
+
 // How many words the rules would read.
 export const wordCount = (text) => String(text).split(/\s+/).filter(Boolean).length;
 

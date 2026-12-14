@@ -22,7 +22,8 @@
 //
 // Where the voice comes from: an OpenAI-style speech server (POST
 // <url>/audio/speech, e.g. Kokoro behind llama-swap), set in
-//   <app home>/read-aloud/config.json   { url, key, model, voice, speed, rewrite }
+//   <app home>/read-aloud/config.json   { url, key, model, voice, speed, rewrite, summarize,
+//                                         rewrite_prompt, summarize_prompt, prompt_addendum }
 // The reply is made fit to hear (speech.js) and cut into pieces; each piece is
 // fetched with curl while the one before plays, so the voice starts within a
 // second and long replies don't wait for the whole thing.
@@ -40,6 +41,11 @@
 // "rewrite" model, a reply longer than that is summed up by the model in a few
 // spoken sentences, and only the summary is read. If that fails, the whole
 // reply is read, by the rules.
+//
+// The model's instructions can be yours: "rewrite_prompt" and "summarize_prompt"
+// (a string, or an array of lines) replace the standard ones in speech.js, and
+// "prompt_addendum" is added after either ("Say Herdr as herder."). "{words}"
+// in them is the summary's word limit.
 //
 // Playing: Windows' own player (System.Media.SoundPlayer, through
 // powershell.exe), afplay on macOS, pw-play / paplay / aplay / ffplay on Linux.
@@ -60,14 +66,14 @@ import {
   terminals, window,
 } from "herdr";
 import * as fs from "fs/promises";
-import { REWRITE, briefOf, chunks, sections, speakable, summaryPrompt, wordCount } from "./speech.js";
+import { REWRITE, briefOf, chunks, instructions, sections, speakable, summaryPrompt, wordCount } from "./speech.js";
 
 const STATE = "read-aloud";
 const NOW = "read-aloud.now";
 const SKIP = "read-aloud.skip";
 const TITLE = "Read aloud";
 
-const DEFAULTS = { url: "http://localhost:8100/v1", key: "", model: "tts", voice: "af_heart", speed: 1, rewrite: null, summarize: false };
+const DEFAULTS = { url: "http://localhost:8100/v1", key: "", model: "tts", voice: "af_heart", speed: 1, rewrite: null, summarize: false, rewrite_prompt: null, summarize_prompt: null, prompt_addendum: "" };
 
 // Merged into each rewrite request unless config.rewrite.body says otherwise:
 // thinking takes seconds, and a rewrite doesn't need it.
@@ -91,6 +97,8 @@ function rewriter(config) {
     key: r.key ?? config.key,
     timeout: timeout > 0 ? timeout : 10,
     body: r.body && typeof r.body === "object" ? r.body : THINKING_OFF,
+    rewritePrompt: instructions(config.rewrite_prompt, REWRITE, config.prompt_addendum),
+    summaryPrompt: (words) => instructions(config.summarize_prompt, summaryPrompt(words), config.prompt_addendum, words),
   };
 }
 
@@ -448,7 +456,7 @@ export default class ReadAloud extends View {
       return null;
     }
     try {
-      const text = await this.chat(how.rewriter, summaryPrompt(words), briefOf(markdown), 60 + words * 3, name);
+      const text = await this.chat(how.rewriter, how.rewriter.summaryPrompt(words), briefOf(markdown), 60 + words * 3, name);
       // Well past what was asked for: it did something other than sum up.
       if (wordCount(text) > words * 2 + 20) throw new Problem(`${how.rewriter.model}'s summary came back far longer than ${words} words.`);
       return text;
@@ -468,7 +476,7 @@ export default class ReadAloud extends View {
 
   // A section of Markdown, rewritten for listening by the chat model.
   async rewrite(rw, markdown, name) {
-    const text = await this.chat(rw, REWRITE, markdown, Math.min(4000, 200 + Math.ceil(markdown.length / 2)), name);
+    const text = await this.chat(rw, rw.rewritePrompt, markdown, Math.min(4000, 200 + Math.ceil(markdown.length / 2)), name);
     // Far longer than what it was given: it did something other than rewrite.
     if (text.length > markdown.length * 2 + 400) throw new Problem(`${rw.model}'s rewrite came back far longer than the reply.`);
     return text;
