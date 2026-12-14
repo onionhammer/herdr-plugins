@@ -32,14 +32,19 @@ function overview() {
   if (stack?.type !== "stack") return null;
   const kids = stack.children ?? [];
   const main = kids.find((c) => c?.id !== "agents-overview");
-  return main ? { stack: stack.id, main: main.id, open: (stack.active ?? kids[0]?.id) === "agents-overview" } : null;
+  if (!main) return null;
+  const zoomed = (n) => Boolean(n?.content?.props?.zoomed_from) || (n?.children ?? []).some(zoomed);
+  return { stack: stack.id, main: main.id, open: (stack.active ?? kids[0]?.id) === "agents-overview", zoomed: zoomed(stack) };
 }
 
 // Going to an agent from the list shows the panes again, even when the agent's
 // pane already has the keyboard (the overview closes by itself otherwise).
 function leaveOverview() {
   const o = overview();
-  if (o?.open) run("layout.select", { stack: o.stack, child: o.main });
+  if (!o?.open) return;
+  // Zoomed out, the overview puts the panes' text size back as it closes.
+  if (o.zoomed) run("agents-overview.leave");
+  else run("layout.select", { stack: o.stack, child: o.main });
 }
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
