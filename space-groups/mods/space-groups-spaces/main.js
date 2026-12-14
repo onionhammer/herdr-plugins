@@ -23,6 +23,16 @@ function find(node, id) {
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
+// The agents-overview plugin: whether its grid shows in place of the panes.
+const overviewOpen = (node) => node?.active === "agents-overview" || (node?.children ?? []).some((child) => overviewOpen(child));
+
+// Goes to a space. That closes the overview by itself, except for the space
+// already shown: its close also gives the keyboard back to the pane.
+function go(space) {
+  run("space.select", { id: space.id });
+  if (overviewOpen(layout())) run("agents-overview.close");
+}
+
 // Space groups (the space-groups mod): the group the sidebar shows, or null
 // when it shows every space.
 function shownGroup() {
@@ -459,7 +469,7 @@ export default class Spaces extends View {
         if (from !== null && over === w.id && from !== w.id) {
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
-        } else if (from === w.id) run("space.select", { id: w.id });
+        } else if (from === w.id) go(w);
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
@@ -486,7 +496,7 @@ export default class Spaces extends View {
       .items_center()
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click(() => run("space.select", { id: w.id }))
+      .on_click(() => go(w))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
   }

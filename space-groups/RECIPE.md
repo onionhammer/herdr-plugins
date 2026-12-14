@@ -114,6 +114,7 @@ Name groups of spaces, such as Personal, Work 1 and Work 2, and show one group a
   ```js
   .when(Boolean(term), el => el.child(div().flex_none().ml(-3).text_size(11.5).text_color(t.dim).child(term)))
   ```
+  - For the [agents-overview](../agents-overview/) plugin: a click on a space goes through `go()`, which also closes the overview. Its `RECIPE.md` has the lines.
 - **`mods/space-groups-agents/`**: Herdr's `agents` list, cloned the same way (from agents 0.1.15). The clone's sort popup opens `space-groups-agents` (`mod.clone` rewrites that). Added to it:
   - The same `shownGroup()`.
   - Right after `this.track(list, now);` in `render`:
