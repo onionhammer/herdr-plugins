@@ -1,0 +1,5 @@
+{
+  "name": "read-aloud",
+  "version": "0.1.0",
+  "description": "Saves Claude's final reply of each turn for the Herdr terminal it runs in, so Herdr's read-aloud mod can speak it"
+}
