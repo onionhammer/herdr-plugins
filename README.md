@@ -21,6 +21,7 @@ Mods for [Herdr](https://herdr.dev). Each folder holds one plugin, laid out like
 | Plugin | What it does |
 |---|---|
 | [inline-images](claude-plugins/inline-images/) | Draws the images Claude reads (PNG, JPEG, GIF, WebP, MCP screenshots) inline in the transcript, under the tool call, in Ghostty and other kitty-protocol terminals, Herdr included. |
+| [subagents](claude-plugins/subagents/) | Lists each subagent Claude starts under its agent in Herdr's agents list, as a terminal that shows its task, tool calls and replies live. Click one to peek; it goes away when the subagent's run ends. |
 
 ## Installing
 

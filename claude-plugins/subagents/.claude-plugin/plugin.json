@@ -1,0 +1,5 @@
+{
+  "name": "subagents",
+  "version": "0.1.0",
+  "description": "In Herdr, lists each running subagent under its Claude Code agent, as a terminal that shows what the subagent is doing"
+}
