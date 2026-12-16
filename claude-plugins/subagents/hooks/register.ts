@@ -7,6 +7,7 @@
 import type { AgentStatus, Child, EngineInterface, Register } from 'claude-code'
 
 import { header, renderRow, statusCode, terminalName, type HerdrState } from './format'
+import { appendArgv, followArgv } from './programs'
 
 type Engine = EngineInterface
 
@@ -17,7 +18,7 @@ type Viewer = {
   address: string
   /** The file that terminal follows. */
   log: string
-  /** A held `cat >> log`, which this load writes the log through. */
+  /** A held writer (`cat >> log`, or PowerShell's on Windows), which this load writes the log through. */
   writer?: Child
   /** Writes in the order they were asked for. */
   chain: Promise<void>
@@ -39,6 +40,8 @@ const safe = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '_')
 
 /** Claude's own terminal ($HC_TERMINAL_ID); unset outside herdr-core, which turns the mod off. */
 let home: string | undefined
+/** Whether Claude runs on Windows, where the viewers' programs are PowerShell's. */
+let windows = false
 let logs = ''
 /** The session's folder, which tool calls' paths are shown under. */
 let cwd = ''
@@ -56,8 +59,7 @@ async function start($: Engine) {
   decided.clear()
   const terminal = await $.env.get('HC_TERMINAL_ID')
   if (!terminal) return
-  // The viewers are POSIX programs (sh, cat, tail).
-  if (/windows|mingw|msys|cygwin/i.test((await $.session.machine()).sysname)) return
+  windows = /windows|mingw|msys|cygwin/i.test((await $.session.machine()).sysname)
   if ((await hc($, ['--version'])).exitCode !== 0) return
   const data = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
   if (!data) return
@@ -97,7 +99,7 @@ async function open($: Engine, id: string, type: string, description: string, pa
   // Names are unique among live terminals: a second "explore-auth" is "explore-auth-2".
   for (const suffix of ['', '-2', '-3', undefined]) {
     const name = suffix === undefined ? [] : ['--name', terminalName(description, type, suffix)]
-    const ran = await hc($, [...args, ...name, '--', 'tail', '-n', '+1', '-f', log])
+    const ran = await hc($, [...args, ...name, '--', ...followArgv(log, windows)])
     if (ran.exitCode !== 0) continue
     const address = (JSON.parse(ran.stdout) as { address?: string }).address
     if (!address) break
@@ -128,7 +130,7 @@ function viewerFor($: Engine, id: string) {
 }
 
 async function write($: Engine, v: Viewer, text: string) {
-  v.writer ??= (await $.process.open({ argv: ['sh', '-c', 'exec cat >> "$1"', 'sh', v.log] })).token
+  v.writer ??= (await $.process.open({ argv: appendArgv(v.log, windows) })).token
   await $.process.send({ token: v.writer, text })
 }
 

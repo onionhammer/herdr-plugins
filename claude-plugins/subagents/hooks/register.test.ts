@@ -2,16 +2,25 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { clean, renderRow, terminalName } from './format'
+import { appendArgv, appendScript, encodeCommand, followArgv, followScript } from './programs'
 
 type Agent = { id: string; type: string; description: string; status: string; parentId?: string }
 
+/** A path as the mod named it: the engine hands hooks the host's spelling (`C:\data\logs\a1.log` on Windows). */
+const named = (path: string) => path.replace(/^[A-Za-z]:/, '').replace(/\\/g, '/')
+
 /**
- * The world beneath the mod: Claude in herdr-core terminal t88, the agents the
- * session lists, and `hc`, which answers `run` with t9, t10, ...
+ * The world beneath the mod: Claude in herdr-core terminal t88 on a Mac, the
+ * agents the session lists, and `hc`, which answers `run` with t9, t10, ...
  */
-function herdr(on: On, agents: Agent[], { terminal = 't88' as string | null, takenNames = [] as string[] } = {}) {
+function herdr(
+  on: On,
+  agents: Agent[],
+  { terminal = 't88' as string | null, takenNames = [] as string[], sysname = 'Darwin' } = {},
+) {
   const runs: string[][] = []
   const writes = new Map<string, string>()
+  const opened: string[][] = []
   const sent: string[] = []
   const removed: string[] = []
   let next = 9
@@ -19,20 +28,23 @@ function herdr(on: On, agents: Agent[], { terminal = 't88' as string | null, tak
 
   on('env.get', () => ({ value: terminal ?? undefined }))
   on('session.machine', () => ({
-    value: { sysname: 'Darwin', release: '25.0.0', machine: 'arm64', packageManagers: [], runtimes: [] },
+    value: { sysname, release: '25.0.0', machine: 'arm64', packageManagers: [], runtimes: [] },
   }))
   on('session.id', () => ({ value: 's1' }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: '/data' } }))
   on('agent.list', () => ({ value: agents.map(a => ({ kind: 'local_agent', ...a })) as never }))
   on('fs.write', (_, e) => {
-    writes.set(e.path, e.text)
+    writes.set(named(e.path), e.text)
     return { value: undefined as never }
   })
   on('fs.remove', (_, e) => {
-    removed.push(e.path)
+    removed.push(named(e.path))
     return { value: undefined as never }
   })
-  on('process.open', () => ({ value: {} }))
+  on('process.open', (_, e) => {
+    opened.push([...e.argv])
+    return { value: {} }
+  })
   on('process.send', (_, e) => {
     sent.push(e.text)
     return { value: undefined as never }
@@ -55,7 +67,7 @@ function herdr(on: On, agents: Agent[], { terminal = 't88' as string | null, tak
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('agent.report', (_, e) => ({ text: e.text }))
 
-  return { runs, writes, sent, removed, clock, starts: () => runs.filter(r => r[0] === 'run') }
+  return { runs, writes, opened, sent, removed, clock, starts: () => runs.filter(r => r[0] === 'run') }
 }
 
 const ORIGIN = { plugin: 'engine', tier: 'core' } as never
@@ -103,6 +115,7 @@ test('a subagent gets a terminal under Claude, which shows its rows and ends wit
   ]) as never)
   await $.session.append(row('a1', 'user', [{ type: 'tool_result', tool_use_id: 'x', content: 'src/a.ts\nsrc/b.ts' }]) as never)
 
+  expect(world.opened).toEqual([['sh', '-c', 'exec cat >> "$1"', 'sh', '/data/logs/a1.log']])
   const shown = world.sent.join('')
   expect(shown).toContain('Find where tokens are refreshed.')
   expect(shown).toContain('Grep(refresh in src)')
@@ -146,6 +159,36 @@ test('paths are shown from the session folder, and a Read says how many lines', 
   const shown = world.sent.join('')
   expect(shown).toContain('Read(src/a.ts)')
   expect(shown).toContain('Read 2 lines')
+})
+
+test('on Windows the viewer follows its log, and the mod writes it, with Windows PowerShell', async ($, on) => {
+  const world = herdr(on, [{ id: 'a1', type: 'Explore', description: 'Find the auth code', status: 'running' }], {
+    sysname: 'Windows_NT',
+  })
+  on('agent.spawn', () => ({ model: 'm', agentId: 'a1' }))
+
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await $.agent.spawn(spawn('a1', 'Find the auth code') as never)
+  await $.session.append(row('a1', 'assistant', [{ type: 'text', text: 'Looking.' }]) as never)
+
+  const [run] = world.starts()
+  expect(run!.slice(run!.indexOf('--') + 1)).toEqual(followArgv('/data/logs/a1.log', true))
+  expect(world.opened).toEqual([appendArgv('/data/logs/a1.log', true)])
+  expect(world.sent.join('')).toContain('Looking.')
+  expect(world.writes.get('/data/logs/a1.log')).toContain('\u001b]7501;state=working\u001b\\')
+})
+
+test('the PowerShell scripts name the log in a literal, and travel encoded', () => {
+  const [exe, ...flags] = followArgv(String.raw`C:\Users\o'neil\logs\a1.log`, true)
+  expect(exe).toBe('powershell.exe')
+  expect(flags.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand'])
+  expect(flags[3]).toBe(encodeCommand(followScript(String.raw`C:\Users\o'neil\logs\a1.log`)))
+  // A quote in the path is doubled, as a single-quoted PowerShell string takes it, the typographic ones too.
+  expect(followScript(String.raw`C:\o'neil\a.log`)).toContain(String.raw`'C:\o''neil\a.log'`)
+  expect(appendScript('C:\\o\u2019neil\\a.log')).toContain("'C:\\o\u2019\u2019neil\\a.log'")
+  // -EncodedCommand reads UTF-16LE: 'a' 'b' is 61 00 62 00, and U+251C (├) is 1C 25.
+  expect(encodeCommand('ab')).toBe('YQBiAA==')
+  expect(encodeCommand('\u251c')).toBe('HCU=')
 })
 
 test('outside herdr-core nothing runs', async ($, on) => {
