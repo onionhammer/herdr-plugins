@@ -221,9 +221,12 @@ export default class Agents extends View {
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
+    // Each tree line drops from the middle of the icon above it: the first from
+    // the agent's (16 wide, 8 in), a deeper one from its parent's (14 wide), so a
+    // lead step is the elbow (9), its gap (4) and half an icon (7).
     return h_flex()
       .id(`sub-${k.address}`)
-      .pl(39)
+      .pl(15)
       .pr(8)
       .rounded(8)
       .h(26)
@@ -237,7 +240,7 @@ export default class Agents extends View {
         leaveOverview();
         this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address);
       })
-      .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
+      .children(s.lines.map((l, i) => div().self_start().mt(-4).w(i === s.lines.length - 1 ? 9 : 16).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
