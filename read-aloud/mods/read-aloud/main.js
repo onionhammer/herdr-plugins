@@ -37,7 +37,7 @@
 // short; later sections are rewritten while earlier ones play. If it fails or
 // takes too long, the rest of that reply is read by the rules alone.
 //   "rewrite": "<model>"  or  { model, url, key, timeout (seconds, 10), body }
-// body is merged into each request; by default it turns off Qwen-style thinking.
+// body is merged into each request; by default it turns off thinking.
 //
 // Brief: with "summarize" true (or a number of words, 40 by default) and a
 // "rewrite" model, a reply longer than that is summed up by the model in a few
@@ -78,11 +78,13 @@ const TITLE = "Read aloud";
 const DEFAULTS = { url: "http://localhost:8100/v1", key: "", model: "tts", voice: "af_heart", speed: 1, rewrite: null, summarize: false, rewrite_prompt: null, summarize_prompt: null, prompt_addendum: "" };
 
 // Merged into each rewrite request unless config.rewrite.body says otherwise:
-// thinking takes seconds, and a rewrite doesn't need it.
-const THINKING_OFF = { chat_template_kwargs: { enable_thinking: false } };
+// thinking takes seconds, and a rewrite doesn't need it. enable_thinking is for
+// Qwen-style templates. NemoChonk's only turns that into less thinking; oMLX's
+// thinking_budget stops it.
+const THINKING_OFF = { chat_template_kwargs: { enable_thinking: false }, thinking_budget: 0 };
 
-// Some models (NemoChonk) think anyway, and that counts against max_tokens: room
-// for it on top of the answer's, or the answer comes back empty.
+// A model that thinks anyway spends max_tokens on it: room for that on top of
+// the answer's, or the answer comes back empty.
 const THINKING_ROOM = 2000;
 
 // A summary's most words, or null for reading the whole reply.
