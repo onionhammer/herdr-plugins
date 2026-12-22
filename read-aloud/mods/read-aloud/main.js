@@ -10,8 +10,10 @@
 //
 // A new reply is read only once you look at its pane. Herdr marks a turn that
 // ends while you aren't looking "done" (the dot), and "idle" when you look: a
-// reply that lands while its agent is done waits, and is read the moment it
-// turns idle. One that ends while you're looking is read at once.
+// reply that lands while its agent is done waits. Idle isn't enough, though: a
+// split beside yours, or a pane seen from another Herdr window, is idle too. So
+// a reply also waits until its pane is the focused one, and is checked again
+// when its turn in the queue comes. One being read goes on if you move away.
 //
 // Where the words come from: Herdr can't see Claude's reply, so the Claude Code
 // plugin claude-plugins/read-aloud writes it at the end of each turn to
@@ -78,6 +80,10 @@ const DEFAULTS = { url: "http://localhost:8100/v1", key: "", model: "tts", voice
 // Merged into each rewrite request unless config.rewrite.body says otherwise:
 // thinking takes seconds, and a rewrite doesn't need it.
 const THINKING_OFF = { chat_template_kwargs: { enable_thinking: false } };
+
+// Some models (NemoChonk) think anyway, and that counts against max_tokens: room
+// for it on top of the answer's, or the answer comes back empty.
+const THINKING_ROOM = 2000;
 
 // A summary's most words, or null for reading the whole reply.
 function summaryWords(config) {
@@ -170,6 +176,9 @@ async function kill(pid) {
 
 // Claude Code's agents: the ones whose replies are saved.
 const claudes = () => agents().filter((a) => a.app === "claude-code" || a.program?.key === "claude");
+
+// The terminal with the focus is this one.
+const isFocused = (terminal) => focused()?.terminal === terminal;
 
 export default class ReadAloud extends View {
   init(_props, cx) {
@@ -289,8 +298,12 @@ export default class ReadAloud extends View {
 
   pump(cx) {
     if (this.current || this.closed) return;
-    const next = this.queue.shift();
-    if (next) this.speak(cx, next.terminal, next.reply);
+    while (this.queue.length) {
+      const next = this.queue.shift();
+      if (isFocused(next.terminal)) return void this.speak(cx, next.terminal, next.reply);
+      // You moved on while it waited: it's read when you come back to its pane.
+      this.pending[next.terminal] ??= next.reply;
+    }
   }
 
   // After each render: did a Claude agent finish a turn?
@@ -333,14 +346,14 @@ export default class ReadAloud extends View {
     }
   }
 
-  // New replies whose pane you're looking at (its agent idle, not done) go to
-  // the queue. Ones still unlooked at wait. A pane whose agent is gone, or that
+  // New replies whose pane is focused and looked at (its agent idle, not done)
+  // go to the queue. The others wait. A pane whose agent is gone, or that
   // started another turn first, drops its reply.
   deliver(cx) {
     for (const terminal of Object.keys(this.pending)) {
       const agent = agents().find((a) => a.address === terminal);
       if (!agent || !settled(agent.status)) delete this.pending[terminal];
-      else if (agent.status === "idle") {
+      else if (agent.status === "idle" && isFocused(terminal)) {
         const reply = this.pending[terminal];
         delete this.pending[terminal];
         this.enqueue(cx, terminal, reply);
@@ -498,7 +511,7 @@ export default class ReadAloud extends View {
   async ask(rw, system, user, maxTokens, req, out) {
     await fs.writeFile(req, JSON.stringify({
       temperature: 0.2,
-      max_tokens: maxTokens,
+      max_tokens: maxTokens + THINKING_ROOM,
       ...rw.body,
       model: rw.model,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
@@ -615,6 +628,7 @@ export default class ReadAloud extends View {
 
   render(cx) {
     if (checking()) return div();
+    focused(); // moving to a pane renders again, so its waiting reply is read
     const on = this.enabled();
     const turned = on !== this.was;
     this.was = on;
