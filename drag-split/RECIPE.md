@@ -4,7 +4,7 @@ Drag a tab down out of the tab bar onto the panes, and its terminal joins the sh
 
 ## What you see
 
-- **Nothing new at rest.** The tab bar and the pane headers look exactly as before. The header is a copy of Herdr's own `pane` header.
+- **Nothing new at rest.** The tab bar and the pane headers look exactly as before. The header is a copy of Herdr's own `pane` header, with what the agent is working on ([agent-summary](../agent-summary/)).
 - **While dragging, a label by the pointer.** It sits 14 px right of and 10 px below the pointer, and holds the dragged tab's name or the pane's name (the agent, program or title shown in its header). It's 12 px `foreground` text on `popover`, with a 1 px `border`, a 6 px radius, 9 × 3 px padding and a medium shadow.
 - **Over a pane: the half it would take.** The half nearest the pointer's closest edge gets a 2 px `accent` border and an `accent` fill at 13% (`#…22`), with an 8 px radius. In its middle sits a chip reading "Split left", "Split right", "Split up" or "Split down": 12 px medium `accent_foreground` on `accent`, a 6 px radius, 9 × 3 px padding.
 - **A pane over the tab bar: where the new tab goes.** A 3 px `accent` line with round ends stands between two tabs, 6 px short of the bar's top and bottom. Under the bar, a "New tab" chip, the same as the split chip, starts 30 px left of the line and 4 px below the bar.
@@ -69,6 +69,7 @@ Drag a tab down out of the tab bar onto the panes, and its terminal joins the sh
   - **`place(bounds)`** writes the header's `[x, y, w, h]` (rounded) into `drag-split-panes`, only when it changed. It drops panes that no longer exist. The root calls it from `on_mouse_move`, `on_mouse_down("left")` and `on_mouse_down_out` (every press anywhere), so every header's place is fresh when a drag starts.
   - **The press.** `on_mouse_down("left")` keeps `e.position` in `this.pressed`, unless it's within 48 px × zoom of the header's center. `on_mouse_up` and `on_mouse_down_out` clear it.
   - **The start.** The drag starts on whichever comes first: an `on_mouse_move` more than 6 px × zoom from the press, or `on_hover(false)` while pressed. `drag(p, name)` checks the pane can move (a terminal, a tab with two or more panes, not zoomed, no drag already), opens the overlay and sets `drag-split`.
+  - What the agent is working on, in place of its name, and what it's doing right now (`summary.js`): see [agent-summary](../agent-summary/).
   - Each header button gets `.on_mouse_down("left", (_e, cx) => cx.stop_propagation())`, so a press on it never starts a drag.
   - Extra `herdr` imports: `shared`, `setShared`, `spaces`, `settings`, `openOverlay`.
 - **The layout.** In a personal layout (clone `main` first: `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`), point the tab block's pane header at the new header:

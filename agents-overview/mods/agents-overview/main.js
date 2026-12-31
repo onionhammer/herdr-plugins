@@ -35,8 +35,9 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
   agents, appHome, focused, layout, nextCommand, notify, props, readTextFile, run,
-  settings, shared, spaces, theme, writeTextFile,
+  panes, settings, shared, spaces, terminals, theme, writeTextFile,
 } from "herdr";
+import { summary, details } from "./summary.js";
 
 const MOD = "agents-overview";
 const OVERVIEW = "agents-overview";
@@ -745,7 +746,11 @@ export default class AgentsOverview extends View {
     const space = a ? spaces().find((s) => s.id === a.space) : null;
     const tab = space?.tabs.find((x) => x.id === a.tab);
     const name = a?.space_name || space?.name || address;
-    const detail = a ? (a.pane_name || (tab?.named ? tab.name : clean(a.title)) || a.program?.name || "") : "";
+    // What it's working on ("#123 - Increasing font size"), after any name someone gave
+    // its pane or tab, and what it's doing right now on the right.
+    const work = a ? summary({ ...a, branch: panes().find((p) => p.pane === a.pane)?.branch, report: terminals().find((x) => x.address === address)?.report }) : null;
+    const given = a ? a.pane_name || (tab?.named && tab.name !== a.program?.name ? tab.name : "") : "";
+    const detail = a ? [given, work?.text].filter(Boolean).join(" · ") || clean(a.title) || a.program?.name || "" : "";
     // Another machine's agent has its name in its address (`vps/t7`).
     const machine = space?.machine ?? (address.includes("/") ? address.split("/")[0] : null);
     const index = tileAddresses().indexOf(address);
@@ -764,6 +769,7 @@ export default class AgentsOverview extends View {
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click(() => go(address))
+      .when(Boolean(work), (el) => el.tooltip(details(work)))
       // Needs you: the whole header flashes.
       .when(blocked, (el) => el.child(div().absolute().inset_0().bg(t.blocked).loop("opacity", { from: 0.1, to: 0.55, period: 900 })))
       .when(index >= 0 && index < 9, (el) => el.child(div().flex_none().w(10).text_size(11).text_color(quiet).child(String(index + 1))))
@@ -772,7 +778,8 @@ export default class AgentsOverview extends View {
         .text_size(9).font_bold().text_color("#ffffff").child([...(space.name ?? "?")][0]?.toUpperCase() ?? "?")))
       .child(div().flex_shrink_1().min_w(40).max_w(220).truncate().font_medium().text_color(status === "idle" ? t.muted : t.foreground).child(name))
       .child(machineChip(t, machine, quiet))
-      .child(div().flex_1().min_w(0).truncate().text_color(quiet).child(detail ? `· ${detail}` : ""))
+      .child(div().flex_1().min_w(0).truncate().text_color(work ? t.foreground : quiet).child(detail ? `· ${detail}` : ""))
+      .when(Boolean(work?.now), (el) => el.child(div().flex_shrink_1().min_w(0).max_w(260).truncate().text_size(11).text_color(quiet).child(work.now)))
       .when(Boolean(a?.since), (el) => el.child(div().flex_none().text_size(11).text_color(quiet).child(duration(Date.now() - a.since))))
       .child(badge(t, status));
   }

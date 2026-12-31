@@ -1,7 +1,9 @@
 // A pane's header, for layouts that frame their panes:
 //   { "tab": "active", "pane": { "header": { "content": { "mod": "drag-split-header" } } } }
-// Shows the program's icon (the app's program table), the agent's name or
-// the terminal's title, the folder, and the agent's status; buttons split, zoom and close
+// Shows the program's icon (the app's program table), what the agent is working
+// on ("#123 - Increasing font size": summary.js, from the agent-summary plugin),
+// else its name or the terminal's title, the folder, what the agent is doing
+// right now, and its status; buttons split, zoom and close
 // this pane. Props from the app: { pane, terminal }. Click: focus the pane.
 //
 // Herdr's `pane` header, plus drag to split (the drag-split mod): press on the
@@ -11,7 +13,8 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, shared, setShared, spaces, settings, openOverlay } from "herdr";
+import { panes, props, run, theme, home, layout, shared, setShared, spaces, settings, openOverlay, terminals } from "herdr";
+import { summary, details } from "./summary.js";
 
 const DRAG = "drag-split", PANES = "drag-split-panes";
 
@@ -90,7 +93,8 @@ export default class Pane extends View {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const work = p.program?.agent ? summary({ ...p, report: terminals().find((x) => x.address === p.terminal)?.report }) : null;
+    const name = work?.text || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
@@ -129,8 +133,10 @@ export default class Pane extends View {
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
-      .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd)))
+      .when(Boolean(work), (el) => el.tooltip(details(work, folder(p.cwd), p.branch)))
+      .child(div().flex_shrink_1().min_w(0).truncate().max_w(work ? 520 : 260).font_medium().text_color(t.foreground).child(name))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(folder(p.cwd)))
+      .when(Boolean(work?.now), el => el.child(div().flex_shrink_1().min_w(0).max_w(360).truncate().text_size(11).text_color(t.dim).child(work.now)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
