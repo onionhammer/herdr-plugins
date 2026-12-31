@@ -2,10 +2,13 @@
 //
 // Herdr's `agents` list, plus space groups (the space-groups mod): while a
 // group is shown, only agents in its spaces are listed. See shownGroup().
+// Under each agent that isn't idle, what it's working on: "#123 - Increasing font size"
+// (summary.js, from the agent-summary plugin).
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { summary, details } from "./summary.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -216,7 +219,8 @@ export default class Agents extends View {
     });
   }
 
-  subRow(t, s, shown, compact) {
+  // lift: how much further up the first tree line starts, under a two-line row.
+  subRow(t, s, shown, compact, lift = 0) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
@@ -240,7 +244,7 @@ export default class Agents extends View {
         leaveOverview();
         this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address);
       })
-      .children(s.lines.map((l, i) => div().self_start().mt(-4).w(i === s.lines.length - 1 ? 9 : 16).h(17).mr(4).flex_none()
+      .children(s.lines.map((l, i) => div().self_start().mt(-4 - lift).w(i === s.lines.length - 1 ? 9 : 16).h(17 + lift).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
@@ -294,7 +298,7 @@ export default class Agents extends View {
       const subs = collapsed ? [] : this.tree(all, a.address);
       const r = row(a, i, subs);
       if (this.folded.has(a.address)) return [r];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      return [r, ...subs.map((s, j) => this.subRow(t, s, shown, byPriority, j === 0 && twoLines(a) ? 7 : 0))];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
@@ -327,11 +331,17 @@ export default class Agents extends View {
     // agent's own title, never an automatic tab number unless two rows would
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
-    const leads = leadPanes(panes());
+    const open = panes();
+    const leads = leadPanes(open);
+    const branches = new Map(open.map((p) => [p.pane, p.branch]));
+    const reports = new Map(all.map((x) => [x.address, x.report]));
+    const works = new Map(list.map((a) => [a.address, summary({ ...a, branch: branches.get(a.pane), report: reports.get(a.address) })]));
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
+      // With its work on a line of its own, only a name someone gave the tab is left to say.
+      if (works.get(a.address)) return [a.address, tab?.named && tab.name !== a.program?.name ? tab.name : String(tab?.index ?? "")];
       return [a.address, tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (a.title || a.program?.name || "")];
     }));
     const label = (a) => labels.get(a.address);
@@ -339,12 +349,15 @@ export default class Agents extends View {
     const seen = {};
     for (const a of list) { const k = `${a.space_name}\u0000${detail.get(a.address) ?? ""}`; seen[k] = (seen[k] ?? 0) + 1; }
     for (const a of list) {
-      if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
+      if (detail.get(a.address) == null && !works.get(a.address) && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
     }
+
+    const twoLines = (a) => !collapsed && Boolean(works.get(a.address)) && (byPriority || a.pinned || detail.get(a.address) != null);
 
     const row = (a, i, subs = []) => {
       const pic = icon(a.program, 16, t.foreground);
       const more = detail.get(a.address);
+      const work = works.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
       if (collapsed) {
@@ -383,15 +396,18 @@ export default class Agents extends View {
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
-      const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      // The work gets the row's whole width, on a second line, unless it is the first.
+      const two = twoLines(a);
+      const name = full ? a.space_name || label(a) : more ?? work?.text ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
-        .h(30)
+        .h(two ? 44 : 30)
         .flex_none()
         .rounded(8)
         .items_center()
         .gap(9)
+        .when(Boolean(work), (el) => el.tooltip(details(work, [a.space_name, machine].filter(Boolean).join(" on "))))
         .when(a.focused, (el) => el.bg(t.selected))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
@@ -407,14 +423,16 @@ export default class Agents extends View {
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
           })).child(pic)))
-        .child(h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(h_flex().w_full().min_w(0).gap(9).items_center().child(h_flex().flex_1().min_w(0).gap(5).items_center()
+          .child(div().min_w(0).max_w(full && more ? 120 : full ? 200 : 600).truncate().text_color(idle ? t.muted : t.foreground).child(name))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
-        .child(this.status(t, a, byPriority && !isPinned));
+        .child(this.status(t, a, byPriority && !isPinned)))
+          .when(two, (el) => el.child(div().w_full().truncate().text_size(11.5).text_color(t.muted).child(work.text))));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
