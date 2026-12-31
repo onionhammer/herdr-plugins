@@ -45,10 +45,10 @@ export function branchNumber(branch) {
   return (/(?:^|[/_-])(?:issue|issues|pr|gh)[-_/]?(\d+)(?=$|[-_/])/i.exec(b) ?? /(?:^|\/)(\d+)[-_](?=[a-z])/i.exec(b))?.[1] ?? null;
 }
 
-// { text, task, number, now } or null when the agent hasn't said. `now` is what
+// { text, task, number, now } or null when the agent is idle or hasn't said. `now` is what
 // it's doing this moment ("Reading main.js"), while it works or needs you.
 export function summary({ title, program, branch, status, report }) {
-  const live = telling(title, program);
+  const live = status === "idle" ? null : telling(title, program);
   if (!live) return null;
   const { number: own, rest, mentions } = split(live);
   const number = own ?? (mentions ? null : branchNumber(branch));

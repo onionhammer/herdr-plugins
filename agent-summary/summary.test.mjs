@@ -42,6 +42,12 @@ test("null when the title says nothing", () => {
   for (const t of ["", null, "✳ Claude Code", "claude", "~/projects/x", "C:\\Users\\x", "erik@mac:~"]) assert.equal(text(t, "issue-1"), null);
 });
 
+test("null when idle", () => {
+  const s = (status) => summary({ title: "Fix login (#7)", program: claude, status })?.text ?? null;
+  assert.equal(s("idle"), null);
+  for (const status of ["working", "blocked", "done"]) assert.equal(s(status), "#7 - Fix login");
+});
+
 test("now, only while it's busy", () => {
   const s = (status) => summary({ title: "Fix login", program: claude, status, report: { msg: "Reading\n main.js" } });
   assert.equal(s("working").now, "Reading main.js");

@@ -6,12 +6,13 @@ See what each agent is working on, as "#123 - Increasing font size", wherever He
 
 - **The tab bar.** A tab nobody named, or named after its program ("Claude Code"), shows its agent's work. The shown tab gets up to 360 px, the others 220 px. A name you gave a tab stays.
 - **The pane's header.** The work in place of "Claude Code" (up to 520 px), then the folder. On the right, while the agent works or needs you, what it's doing right now ("Reading main.js") in 11 px `dim`.
-- **The agents list.** Each agent has two lines, 44 px tall: its space (and the tab's name, if you gave it one), machine, time and status, then its work across the row's whole width in 11.5 px `muted`, or `dim` when idle. Grouped by space, where the header already names the space, the work is the row's only line unless the tab has a name.
+- **The agents list.** Each agent that isn't idle has two lines, 44 px tall: its space (and the tab's name, if you gave it one), machine, time and status, then its work across the row's whole width in 11.5 px `muted`. Grouped by space, where the header already names the space, the work is the row's only line unless the tab has a name.
 - **The agents overview.** Each tile's header has the work in `foreground` after the space's name, and what the agent is doing right now on the right.
 - **Hover** any of them for the full text, with what it's doing right now.
 
 ## How it behaves
 
+- **Idle agents don't show it.** Only one that's working, needs you or has finished unseen does. An idle one shows as it did before, on one line in the agents list. Looking at a finished agent makes it idle.
 - **The words** are the title the agent gives its terminal. Claude Code names its task there. A title that only says the program's name, a path or `user@host` doesn't count, and the agent then shows as it did before.
 - **The number** is the pull request or issue the title mentions, moved to the front: "PR 519 security review" becomes "#519 - Security review". If the title mentions none, it's the number the git branch is named after (`issue-123`, `pr/123`, `erik/123-font-size`). With neither, there's no number.
 - **A title stays as written** when it mentions several numbers or wouldn't read without its own ("Tests for #12").

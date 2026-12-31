@@ -748,7 +748,7 @@ export default class AgentsOverview extends View {
     const name = a?.space_name || space?.name || address;
     // What it's working on ("#123 - Increasing font size"), after any name someone gave
     // its pane or tab, and what it's doing right now on the right.
-    const work = a ? summary({ ...a, branch: panes().find((p) => p.pane === a.pane)?.branch, report: terminals().find((x) => x.address === address)?.report }) : null;
+    const work = a ? summary({ ...a, status, branch: panes().find((p) => p.pane === a.pane)?.branch, report: terminals().find((x) => x.address === address)?.report }) : null;
     const given = a ? a.pane_name || (tab?.named && tab.name !== a.program?.name ? tab.name : "") : "";
     const detail = a ? [given, work?.text].filter(Boolean).join(" · ") || clean(a.title) || a.program?.name || "" : "";
     // Another machine's agent has its name in its address (`vps/t7`).

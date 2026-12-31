@@ -2,7 +2,7 @@
 //
 // Herdr's `agents` list, plus space groups (the space-groups mod): while a
 // group is shown, only agents in its spaces are listed. See shownGroup().
-// Under each agent, what it's working on: "#123 - Increasing font size"
+// Under each agent that isn't idle, what it's working on: "#123 - Increasing font size"
 // (summary.js, from the agent-summary plugin).
 
 import { View, div, image, svg } from "gpui-kit";
@@ -432,7 +432,7 @@ export default class Agents extends View {
         .when(this.hovered === a.address, el => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned)))
-          .when(two, (el) => el.child(div().w_full().truncate().text_size(11.5).text_color(idle ? t.dim : t.muted).child(work.text))));
+          .when(two, (el) => el.child(div().w_full().truncate().text_size(11.5).text_color(t.muted).child(work.text))));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
